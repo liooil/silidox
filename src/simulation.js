@@ -11,6 +11,7 @@
     RESEARCH_MODEL,
     RESOURCE_LIMITS,
     STARTING_RESOURCES,
+    STEP_MS,
     SURVIVAL_RULES,
     TRACK,
   } = global.SilidoxData;
@@ -420,6 +421,28 @@
   }
 
 
+  function createPractice() {
+    return {
+      buffer: false, feedback: false, mode: "idle",
+      elapsedMs: 0, marked: false, status: "", supported: 0,
+    };
+  }
+
+  function normalizePractice(value) {
+    const p = createPractice();
+    p.buffer = Boolean(value?.buffer);
+    p.feedback = p.buffer && Boolean(value?.feedback);
+    p.marked = p.feedback && Boolean(value?.marked);
+    p.mode = value?.mode === "trial" && !p.marked
+      ? "trial" : value?.mode === "support" && p.marked ? "support" : "idle";
+    p.elapsedMs = Math.floor(
+      finite(value?.elapsedMs, 0, INNER_RULES.cycleMs * INNER_RULES.stableCyclesRequired) / STEP_MS,
+    ) * STEP_MS;
+    p.status = typeof value?.status === "string" ? value.status.slice(0, 240) : "";
+    p.supported = finite(value?.supported, 0, 999999);
+    return p;
+  }
+
   function createInnerRuntime() {
     const kernel = global.SilidoxInnerLandscape;
     if (!kernel?.createInnerState) return null;
@@ -430,6 +453,7 @@
       manualPulses: 0,
       lastEventCount: 0,
       observations: [],
+      practice: createPractice(),
       kernel: kernel.createInnerState(),
     };
   }
@@ -447,6 +471,7 @@
       ),
       lastEventCount: Math.floor(finite(value.lastEventCount, 0, 999999)),
       observations: normalizeInnerObservations(value.observations),
+      practice: normalizePractice(value.practice),
       kernel: kernel.normalizeInnerState(value.kernel),
     };
   }
@@ -470,6 +495,7 @@
       advanceEmergencyCharge(state, boundedDelta);
       state.control.currentLoad = 0;
       if (state.inner) {
+        stopPractice(state.inner.practice, "机体停机，周天已停止。");
         state.inner.active = false;
         state.inner.pulseMs = 0;
       }
@@ -514,6 +540,7 @@
   function enterShutdown(state) {
     state.resources.core = 0;
     state.shutdown = true;
+    stopPractice(state.inner?.practice, "机体停机，周天已停止。");
     state.milestones.shutdowns += 1;
     state.emergency.charge = 0;
     state.emergency.rechargeMs = 0;
@@ -669,6 +696,10 @@
     if (action === "ascend") return ascend(state, "manual");
     if (action === "burnWood") return burnWood(state);
     if (action === "innerPulse") return innerPulse(state);
+    if (action === "buildInnerBuffer" || action === "setInnerFeedback" ||
+        action === "startInnerPractice" || action === "stopInnerPractice") {
+      return practiceAction(state, action);
+    }
     if (action === "installController") return installController(state, payload);
     if (action === "setControllerMode") {
       return setControllerMode(state, payload?.id, payload?.mode);
@@ -1391,10 +1422,106 @@
       }
     }
   }
+  function stopPractice(practice, reason) {
+    if (practice?.mode === "idle" || !practice) return;
+    practice.mode = "idle";
+    practice.status = reason;
+  }
+
+  function practiceAction(state, action) {
+    const runtime = state.inner;
+    const p = runtime?.practice;
+    const kernel = global.SilidoxInnerLandscape;
+    if (!p || !state.unlocks.inner || !kernel || state.clock.paused ||
+        runtime.active || runtime.manualPulses < INNER_RULES.manualPulsesRequired) return false;
+    if (action === "stopInnerPractice") {
+      if (p.mode === "idle") return false;
+      stopPractice(p, "已手动停止周天。");
+      return true;
+    }
+    if (p.mode !== "idle") return false;
+    if (action === "buildInnerBuffer") {
+      if (!state.structures.processor || p.buffer ||
+          !spendResource(state, "parts", INNER_RULES.bufferParts)) return false;
+      p.buffer = true;
+      p.status = "缓冲件已安装，可以启用限压反馈。";
+      return true;
+    }
+    if (action === "setInnerFeedback") {
+      if (!p.buffer || p.marked) return false;
+      p.feedback = !p.feedback;
+      return true;
+    }
+    if (action === "startInnerPractice") {
+      // The trial starts from the same cold circuit on every attempt.
+      // A marked technique resumes its current reservoir instead.
+      if (!p.marked) {
+        runtime.kernel = kernel.createInnerState();
+        p.elapsedMs = 0;
+      }
+      p.mode = p.marked ? "support" : "trial";
+      p.status = p.marked ? "道痕接管周天，向核心输出少量灵力。" : "周天试运转：观察灵压与故障。";
+      return true;
+    }
+    return false;
+  }
+
+  function advancePractice(state, deltaMs, kernel) {
+    const runtime = state.inner;
+    const p = runtime.practice;
+    for (let remaining = deltaMs; p.mode !== "idle" && remaining >= kernel.STEP_MS; remaining -= kernel.STEP_MS) {
+      const cycle = p.elapsedMs / INNER_RULES.cycleMs;
+      const surge = p.mode === "trial" &&
+        cycle >= INNER_RULES.surgeStartCycle && cycle < INNER_RULES.surgeEndCycle;
+      if (surge && p.elapsedMs === INNER_RULES.surgeStartCycle * INNER_RULES.cycleMs) {
+        log(state, "warn", "外部灵场读数骤升。灵触已记录变化，原因未知。");
+        p.status = "观测到外部灵场突升。";
+      }
+      const fieldPressure = surge ? INNER_RULES.surgePressure : INNER_RULES.baselinePressure;
+      kernel.setExternal(runtime.kernel, {
+        pressure: p.feedback ? Math.min(fieldPressure, INNER_RULES.regulationLimit) : fieldPressure,
+      });
+      kernel.applyControl(runtime.kernel, {
+        mode: "quiet", reliefOpen: p.feedback ? 0.2 : 0, purgeOpen: p.feedback ? 0.2 : 0,
+      });
+      kernel.advance(runtime.kernel, kernel.STEP_MS);
+      if (runtime.kernel.faults.length) {
+        const fault = runtime.kernel.events.at(-1)?.text ?? runtime.kernel.faults[0];
+        stopPractice(p, `周天跳闸：${fault}`);
+        log(state, "warn", p.status);
+        break;
+      }
+      const decay = SURVIVAL_RULES.coreDecayPerSecond * kernel.STEP_MS / 1000;
+      const support = decay * INNER_RULES.supportFraction;
+      if (p.mode === "trial") {
+        p.elapsedMs += kernel.STEP_MS;
+        if (p.elapsedMs < INNER_RULES.stableCyclesRequired * INNER_RULES.cycleMs) continue;
+        if (kernel.getMetrics(runtime.kernel, "dantian").pressure < support * INNER_RULES.spiritPerCore) {
+          stopPractice(p, "周天未能积蓄足够的炼化灵力。");
+          break;
+        }
+        p.marked = true;
+        p.mode = "support";
+        p.status = "《无根吐纳法·零式》已形成道痕，转入自主周天。";
+        log(state, "good", p.status);
+      } else {
+        const spirit = kernel.drawRefined(runtime.kernel, support * INNER_RULES.spiritPerCore);
+        const restored = spirit / INNER_RULES.spiritPerCore;
+        addResource(state, "core", restored);
+        p.supported += restored;
+      }
+    }
+  }
+
   function advanceInner(state, deltaMs) {
     const runtime = state.inner;
     const kernel = global.SilidoxInnerLandscape;
-    if (!runtime?.active || !kernel || runtime.pulseMs <= 0) return;
+    if (!runtime || !kernel) return;
+    if (runtime.practice.mode !== "idle") {
+      advancePractice(state, deltaMs, kernel);
+      return;
+    }
+    if (!runtime.active || runtime.pulseMs <= 0) return;
 
     const eventStart = Math.min(runtime.lastEventCount, runtime.kernel.events.length);
     const stepMs = Math.min(deltaMs, runtime.pulseMs);
@@ -1486,7 +1613,8 @@
     if ((state.inner?.manualPulses ?? 0) < INNER_RULES.manualPulsesRequired) {
       return `释放三次低功率引灵脉冲，记录灵触响应 ${state.inner?.manualPulses ?? 0}/${INNER_RULES.manualPulsesRequired}。`;
     }
-    return "维持低功率引灵，观察灵压、杂质、温度与稳定度的变化。";
+    if (state.inner?.practice.marked) return "零式已成。让道痕维持周天，观察核心负荷变化。";
+    return "在内景试运行周天，用工坊部件制作缓冲件，并验证限压反馈。";
   }
 
   function innerMetrics(state) {
@@ -1497,6 +1625,7 @@
       active: runtime.active,
       pulseMs: runtime.pulseMs,
       manualPulses: runtime.manualPulses,
+      practice: { ...runtime.practice },
       touch: kernel.getMetrics(runtime.kernel, "touch"),
       refine: kernel.getMetrics(runtime.kernel, "refine"),
       dantian: kernel.getMetrics(runtime.kernel, "dantian"),

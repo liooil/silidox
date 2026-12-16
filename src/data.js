@@ -128,6 +128,16 @@
     pulseEnergy: 0.5,
     pulseDurationMs: 1000,
     manualPulsesRequired: 3,
+    bufferParts: 2,
+    cycleMs: 1000,
+    stableCyclesRequired: 30,
+    surgeStartCycle: 12,
+    surgeEndCycle: 17,
+    baselinePressure: 60,
+    surgePressure: 135,
+    regulationLimit: 72,
+    supportFraction: 0.25,
+    spiritPerCore: 0.5,
   };
   const RESEARCH_MODEL = Object.freeze({
     version: 1,

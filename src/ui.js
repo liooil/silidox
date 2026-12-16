@@ -39,6 +39,11 @@
       els.digRightBtn.addEventListener("pointerdown", () => handlers.onAction("digRight"));
       els.ascendBtn.addEventListener("pointerdown", () => handlers.onAction("ascend"));
       els.innerPulseBtn.addEventListener("pointerdown", () => handlers.onAction("innerPulse"));
+      els.buildInnerBuffer.addEventListener("click", () => handlers.onAction("buildInnerBuffer"));
+      els.setInnerFeedback.addEventListener("click", () => handlers.onAction("setInnerFeedback"));
+      els.toggleInnerPractice.addEventListener("click", () => handlers.onAction(
+        els.toggleInnerPractice.dataset.action,
+      ));
       els.mineTree.addEventListener("pointerdown", (event) => {
         const branch = event.target.closest("[data-enter-branch]")?.dataset.enterBranch;
         if (branch === "L") handlers.onAction("digLeft");
@@ -408,7 +413,30 @@
           ? "脉冲运行中：只读取响应，不追加新的控制命令。"
           : pulseCount < INNER_RULES.manualPulsesRequired
             ? "完成三次脉冲，记录灵触响应。"
-            : "三次低功率引灵已经完成，可以继续观察稳定度和故障证据。";
+            : "三次低功率引灵已经完成，可以开始周天试运转。";
+
+      const practice = metrics?.practice;
+      const practicing = practice?.mode !== "idle";
+      const canAct = available && !state.clock.paused && !state.shutdown;
+      els.innerPractice.hidden = !practice || pulseCount < INNER_RULES.manualPulsesRequired;
+      if (practice) {
+        els.innerPracticeProgress.textContent = practice.marked ? "已凝结道痕" :
+          `${Math.floor(practice.elapsedMs / INNER_RULES.cycleMs)} / ${INNER_RULES.stableCyclesRequired} 周天`;
+        els.buildInnerBuffer.textContent = practice.buffer ? "缓冲件已安装" :
+          `制作缓冲件 · ${INNER_RULES.bufferParts} 部件`;
+        els.buildInnerBuffer.disabled = !canAct || practicing || practice.buffer ||
+          !state.structures.processor || state.resources.parts < INNER_RULES.bufferParts;
+        els.setInnerFeedback.textContent = `限压反馈：${practice.feedback ? "开" : "关"}`;
+        els.setInnerFeedback.setAttribute("aria-pressed", String(practice.feedback));
+        els.setInnerFeedback.disabled = !canAct || practicing || !practice.buffer || practice.marked;
+        els.toggleInnerPractice.disabled = !canAct;
+        els.toggleInnerPractice.dataset.action = practicing ? "stopInnerPractice" : "startInnerPractice";
+        els.toggleInnerPractice.textContent = practicing ? "停止周天" :
+          practice.marked ? "启用道痕" : "启动试运转";
+        els.innerPracticeStatus.textContent = practice.status || "先试运转，再按观测结果调整。";
+        els.innerCoreSupport.hidden = !practice.marked;
+        els.innerCoreSupport.textContent = `以炼化灵力抵消部分核心衰减（至多 ${100 * INNER_RULES.supportFraction}%）。累计抵消 ${formatNumber(practice.supported)} 点；不替代能源与维修。`;
+      }
 
       const touch = metrics?.touch;
       const refine = metrics?.refine;
@@ -1047,6 +1075,13 @@
       researchDescription: byId("researchDescription"),
       researchObservationList: byId("researchObservationList"),
       innerPulseBtn: byId("innerPulseBtn"),
+      innerPractice: byId("innerPractice"),
+      innerPracticeProgress: byId("innerPracticeProgress"),
+      buildInnerBuffer: byId("buildInnerBuffer"),
+      setInnerFeedback: byId("setInnerFeedback"),
+      toggleInnerPractice: byId("toggleInnerPractice"),
+      innerPracticeStatus: byId("innerPracticeStatus"),
+      innerCoreSupport: byId("innerCoreSupport"),
       innerPulseCount: byId("innerPulseCount"),
       innerHint: byId("innerHint"),
       innerTouchPressure: byId("innerTouchPressure"),

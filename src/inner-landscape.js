@@ -355,6 +355,16 @@
     };
   }
 
+  // Consume refined spirit; only the world simulation can apply the resulting support.
+  function drawRefined(inner, amount) {
+    const reservoir = inner.nodes.dantian;
+    const drawn = Math.min(reservoir.pressure, Math.max(0, amount));
+    if (reservoir.pressure > 0) reservoir.impurity *= 1 - drawn / reservoir.pressure;
+    reservoir.pressure -= drawn;
+    reservoir.stored = reservoir.pressure;
+    return drawn;
+  }
+
   function clamp01(value) {
     return Math.max(0, Math.min(1, value));
   }
@@ -367,6 +377,7 @@
     advance,
     applyControl,
     setExternal,
+    drawRefined,
     getMetrics,
   });
 })(globalThis);

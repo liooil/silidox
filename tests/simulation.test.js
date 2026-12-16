@@ -620,6 +620,62 @@ function testInnerAwakeningChapter() {
     [1, 2, 3],
   );
   assert.ok(loaded.inner.kernel.nodes.dantian.pressure > 0);
+  return loaded;
+}
+
+function testFirstTechnique() {
+  const state = testInnerAwakeningChapter();
+  const rules = Data.INNER_RULES;
+  const act = (action) => Simulation.performAction(state, action);
+  const copy = (value) => Simulation.normalizeState(JSON.parse(JSON.stringify(value)));
+  state.resources.core = 100;
+  state.resources.parts = rules.bufferParts - 1;
+  assert.equal(act("buildInnerBuffer"), false);
+  assert.equal(act("setInnerFeedback"), false);
+  assert.equal(act("startInnerPractice"), true);
+  advanceFor(state, rules.cycleMs * rules.stableCyclesRequired);
+  assert.equal(state.inner.practice.mode, "idle");
+  assert.match(state.inner.practice.status, /跳闸.*灵压/);
+  assert.equal(state.inner.practice.marked, false);
+  assert.equal(state.inner.observations.length, rules.manualPulsesRequired);
+
+  state.resources.parts = rules.bufferParts;
+  assert.equal(act("buildInnerBuffer"), true);
+  assert.equal(act("buildInnerBuffer"), false);
+  assert.equal(state.resources.parts, 0);
+  assert.equal(act("setInnerFeedback"), true);
+  assert.equal(act("startInnerPractice"), true);
+  advanceFor(state, rules.cycleMs * rules.surgeStartCycle);
+  const reloaded = copy(state);
+  assert.equal(reloaded.inner.practice.mode, "trial");
+  assert.equal(reloaded.inner.practice.elapsedMs, rules.cycleMs * rules.surgeStartCycle);
+  const remaining = rules.cycleMs * (rules.stableCyclesRequired - rules.surgeStartCycle);
+  advanceFor(state, remaining);
+  advanceFor(reloaded, remaining);
+  assert.deepEqual(reloaded.inner.practice, state.inner.practice);
+  assert.equal(state.inner.practice.marked, true);
+  assert.equal(state.inner.practice.mode, "support");
+
+  const stopped = copy(state);
+  assert.equal(Simulation.performAction(stopped, "stopInnerPractice"), true);
+  assert.equal(act("togglePause"), true);
+  const core = state.resources.core;
+  advanceFor(state, 1000);
+  assert.equal(state.resources.core, core);
+  assert.equal(state.inner.practice.supported, 0);
+  assert.equal(act("togglePause"), true);
+  advanceFor(state, 1000);
+  advanceFor(stopped, 1000);
+  const expectedSupport = Data.SURVIVAL_RULES.coreDecayPerSecond * rules.supportFraction;
+  assert.ok(Math.abs(state.resources.core - stopped.resources.core - expectedSupport) < 1e-8);
+  assert.ok(Math.abs(state.inner.practice.supported - expectedSupport) < 1e-8);
+  assert.equal(stopped.inner.practice.supported, 0);
+  assert.ok(state.inner.kernel.nodes.dantian.pressure > 0);
+  state.resources.core = 0;
+  advanceFor(state, Data.STEP_MS);
+  assert.equal(state.shutdown, true);
+  assert.equal(state.inner.practice.mode, "idle");
+  assert.equal(state.inner.practice.marked, true);
 }
 
 function testIndustryStatePersistence() {
@@ -704,6 +760,7 @@ test("wood generator consumes wood over time", testWoodGenerator);
 test("binary mining tree progresses deterministically", testBinaryTreeMining);
 test("industry chapter unlocks and processes ore", testIndustryChapter);
 test("inner awakening chapter remains deterministic", testInnerAwakeningChapter);
+test("first technique requires feedback, replays, and supports the core", testFirstTechnique);
 test("industry state normalizes persisted world data", testIndustryStatePersistence);
 test("shutdown is recoverable", testRecoverableShutdown);
 test("ladder control reduces automation cost", testLadderOptimizationBenefit);
