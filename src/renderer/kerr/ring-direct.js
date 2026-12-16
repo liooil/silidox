@@ -119,14 +119,14 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4f {
   let collector = pow(max(0.5 + 0.5 * cos(input.module_state.x * TAU * 18.0), 0.0), 46.0);
   let navigation = pow(max(0.5 + 0.5 * cos(input.module_state.x * TAU * 72.0 + 0.8), 0.0), 56.0);
   let sideGain = mix(0.68, 1.18, input.module_state.w);
-  let metal = mix(vec3f(0.018, 0.024, 0.032), vec3f(0.16, 0.14, 0.105), panel) * diffuse * sideGain;
+  let metal = mix(vec3f(0.020, 0.034, 0.057), vec3f(0.14, 0.21, 0.33), panel) * diffuse * sideGain;
   let reflectedDisk = vec3f(0.42, 0.13, 0.025) * max(dot(-input.world_normal, inward), 0.0) * 0.28;
   let leading = input.module_state.z;
   let color = metal
     + reflectedDisk
-    + vec3f(1.10, 0.25, 0.020) * collector * (0.36 + scene.construction.y * 0.52)
+    + vec3f(0.27, 0.73, 1.40) * collector * (0.36 + scene.construction.y * 0.52)
     + vec3f(0.06, 0.30, 0.82) * navigation
-    + vec3f(1.20, 0.52, 0.10) * leading * (0.72 + 0.28 * sin(scene.viewport_time.z * 13.0));
+    + vec3f(0.29, 0.83, 1.55) * leading * (0.72 + 0.28 * sin(scene.viewport_time.z * 13.0));
   return vec4f(color, 1.0);
 }
 `;
@@ -183,7 +183,11 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4f {
   let edge = 1.0 - smoothstep(0.74, 0.99, max(abs(input.local.x), abs(input.local.y)));
   let rib = 0.70 + 0.30 * (1.0 - smoothstep(0.035, 0.16, abs(sin(input.local.x * 22.0))));
   let construction = smoothstep(0.16, 0.60, scene.construction.x);
-  return vec4f(input.color * rib * construction * 0.34, edge * construction * 0.94);
+  // Foreground gantries frame the shot as low-key silhouettes. Bright
+  // construction lights belong to the orbital hardware, not the bridge.
+  let steel = dot(input.color, vec3f(0.25, 0.55, 0.20));
+  let coolSteel = vec3f(0.12, 0.20, 0.32) * steel;
+  return vec4f(coolSteel * rib * construction, edge * construction * 0.76);
 }
 `;
 

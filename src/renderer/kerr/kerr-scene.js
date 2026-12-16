@@ -251,10 +251,18 @@
       return renderer;
     }
 
-    resize(sourceMode = namespace.sourceModes.stars) {
-      this.pixelRatio = Math.min(MAX_PIXEL_RATIO, Math.max(1, global.devicePixelRatio || 1));
-      const width = Math.max(1, Math.round(this.canvas.clientWidth * this.pixelRatio));
-      const height = Math.max(1, Math.round(this.canvas.clientHeight * this.pixelRatio));
+    resize(sourceMode = namespace.sourceModes.stars, cinematic = false) {
+      const cssWidth = Math.max(1, this.canvas.clientWidth);
+      const cssHeight = Math.max(1, this.canvas.clientHeight);
+      const portrait = cssWidth < cssHeight;
+      const configuredRatio = Math.min(MAX_PIXEL_RATIO, Math.max(1, global.devicePixelRatio || 1));
+      // Limit the per-frame ray budget without changing CSS framing or debug reads.
+      const pixelBudget = portrait ? 430000 : 1100000;
+      this.pixelRatio = cinematic
+        ? Math.min(configuredRatio, Math.sqrt(pixelBudget / (cssWidth * cssHeight)))
+        : configuredRatio;
+      const width = Math.max(1, Math.round(cssWidth * this.pixelRatio));
+      const height = Math.max(1, Math.round(cssHeight * this.pixelRatio));
       const nextSourceMode = namespace.normalizeSourceMode(sourceMode);
       if (
         this.canvas.width === width
@@ -275,7 +283,7 @@
         label: `silidox-kerr-${nextSourceMode}-source`,
         size: [width, height],
         format: "rgba8unorm",
-        usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING,
+        usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT,
       });
       this.device.queue.copyExternalImageToTexture(
         { source: this.sourceCanvas },
@@ -325,7 +333,9 @@
     }
 
     render(timeSeconds, progress, diagnostics = {}) {
-      this.resize(diagnostics.sourceMode);
+      const cinematic = Boolean(diagnostics.cinematic);
+      this.resize(diagnostics.sourceMode, cinematic);
+      const portrait = this.canvas.width < this.canvas.height;
       const construction = Math.min(1, Math.max(0, progress));
       const closure = Math.max(0, Math.min(1, (construction - 0.58) / 0.34));
       this.uniformData.set([
@@ -337,12 +347,12 @@
         closure,
         0.91,
         diagnostics.tracer ? 1 : 0,
-        0.10,
-        -0.15,
-        9.22,
+        cinematic ? 0.0 : 0.10,
+        cinematic ? -0.015 : -0.15,
+        cinematic ? (portrait ? 10.75 : 8.85) : 9.22,
         7.80,
-        1.24,
-        -0.055,
+        cinematic ? 1.36 : 1.24,
+        cinematic ? -0.14 : -0.055,
         1.0,
         0.0,
       ]);
@@ -485,8 +495,8 @@
       const width = this.canvas.width;
       const height = this.canvas.height;
       const minimumDimension = Math.min(width, height);
-      const centerX = (width + 0.1 * minimumDimension) * 0.5;
-      const centerY = (height - 0.15 * minimumDimension) * 0.5;
+      const centerX = (width + this.uniformData[8] * minimumDimension) * 0.5;
+      const centerY = (height + this.uniformData[9] * minimumDimension) * 0.5;
       const radius = Math.ceil(minimumDimension * 0.47);
       const left = Math.max(0, Math.floor(centerX - radius));
       const top = Math.max(0, Math.floor(centerY - radius));

@@ -115,3 +115,16 @@ test("kerr debug page exposes local timeline and canvas diagnostics", () => {
   assert.match(sceneSource, /GPUTextureUsage\.RENDER_ATTACHMENT \| GPUTextureUsage\.COPY_SRC/);
   assert.match(sceneSource, /copyTextureToBuffer/);
 });
+
+test("formal Kerr opening opts into a dedicated cinematic canvas row", () => {
+  const openingSource = fs.readFileSync(path.join(root, "src/opening-kerr.js"), "utf8");
+  const appSource = fs.readFileSync(path.join(root, "src/app.js"), "utf8");
+  const sceneSource = fs.readFileSync(path.join(root, "src/renderer/kerr/kerr-scene.js"), "utf8");
+  const css = fs.readFileSync(path.join(root, "styles.css"), "utf8");
+
+  assert.match(appSource, /cinematicLayout: true/);
+  assert.match(openingSource, /opening-stage[^>]*>\s*<canvas/);
+  assert.match(css, /\[data-layout="cinema"\] \.opening-stage \{[^}]*grid-row: 2/);
+  assert.match(css, /\[data-layout="cinema"\] \.opening-control \{[^}]*grid-row: 3/);
+  assert.match(sceneSource, /COPY_DST \| GPUTextureUsage\.TEXTURE_BINDING \| GPUTextureUsage\.RENDER_ATTACHMENT/);
+});

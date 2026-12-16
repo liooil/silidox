@@ -231,7 +231,14 @@ fn sampleDisk(crossing: vec3f, direction: vec3f, time: f32, tracer: f32) -> Disk
       + middleArcA * 0.84 + middleArcB * 0.72
       + outerArcA * 0.56 + outerArcB * 0.44;
   let innerHeat = exp(-pow((radius - 4.05) / 1.45, 2.0));
-  let density = radialBand * (0.20 + innerHeat * 0.24 + orbitingStructure);
+  // Two scales of stretched plasma striations, sampled on the disk plane so
+  // each gravitational image inherits the same moving material.
+  let streamPhase = radius * 19.0 + 2.4 * sin(phi * 3.0 - time * 0.28)
+    + 0.65 * sin(radius * 31.0 + phi * 7.0 + time * 0.35);
+  let filaments = pow(0.5 + 0.5 * cos(streamPhase), 5.0);
+  let troughs = smoothstep(0.08, 0.75, 0.5 + 0.5 * sin(radius * 9.1 - phi * 2.0 + time * 0.22));
+  let density = radialBand * (0.12 + innerHeat * 0.21 + orbitingStructure * 0.78)
+    * (0.68 + 0.34 * troughs + 0.35 * filaments);
   let diskDirection = normalize(cross(diskNormal, crossing));
   let gravitationalShift = sqrt(max(1.0 - 1.35 / radius, 0.02));
   let beta = clamp(inverseSqrt(max(2.0 * (radius - 0.72), 0.25)), 0.0, 0.92);
@@ -239,16 +246,17 @@ fn sampleDisk(crossing: vec3f, direction: vec3f, time: f32, tracer: f32) -> Disk
   frequencyShift = clamp(mix(1.0, frequencyShift, 0.80), 0.45, 1.72);
   let profileBase = max(1.0 - sqrt(DISK_INNER_RADIUS / radius), 0.0);
   let temperatureProfile = pow(DISK_INNER_RADIUS / radius, 0.75) * pow(profileBase, 0.25) / 0.488;
-  let temperature = 7200.0 * temperatureProfile * frequencyShift;
+  let temperature = 8500.0 * temperatureProfile * frequencyShift;
   let thermalTint = mix(
-    vec3f(1.0, 0.20, 0.025),
-    vec3f(1.0, 0.84, 0.62),
-    smoothstep(0.18, 0.86, temperatureProfile * frequencyShift),
+    vec3f(1.0, 0.14, 0.045),
+    vec3f(1.0, 0.91, 0.76),
+    smoothstep(0.22, 0.99, temperatureProfile * frequencyShift),
   );
   let hotStreams = innerArcA + innerArcB * 0.72 + middleArcA * 0.44;
-  var emission = blackbody(temperature) * thermalTint * density * pow(max(frequencyShift, 0.05), 2.65) * 0.82;
-  emission += vec3f(6.2, 1.24, 0.10) * hotStreams * 0.52 * radialBand;
-  emission += vec3f(2.7, 0.42, 0.042) * (middleArcB * 0.64 + outerArcA * 0.42) * radialBand;
+  var emission = blackbody(temperature) * thermalTint * density * pow(max(frequencyShift, 0.05), 2.45) * 1.04;
+  emission += mix(vec3f(2.0, 0.44, 0.075), vec3f(4.3, 2.65, 1.32), innerHeat)
+    * hotStreams * (0.39 + 0.23 * filaments) * radialBand;
+  emission += vec3f(1.28, 0.19, 0.055) * (middleArcB * 0.55 + outerArcA * 0.38) * radialBand;
   let tracerPatch = innerArcA * 0.78 + innerArcB * 0.36;
   emission = mix(emission, vec3f(0.01, 1.65, 3.8) * (0.72 + tracerPatch), tracer * tracerPatch * 0.98);
   return DiskSample(emission, clamp(density * 0.52, 0.0, 0.82));
@@ -302,7 +310,7 @@ fn sampleRingSource(origin: vec3f, direction: vec3f, winding: f32) -> RingSample
   let navigation = pow(max(0.5 + 0.5 * cos(arcProgress * TAU * 72.0 + 0.8), 0.0), 54.0);
   let imageOrder = floor(abs(winding) / TAU + 0.45);
   let orderGain = exp(-imageOrder * 0.46);
-  let metal = mix(vec3f(0.035, 0.042, 0.052), vec3f(0.42, 0.34, 0.23), moduleBody);
+  let metal = mix(vec3f(0.035, 0.042, 0.052), vec3f(0.20, 0.27, 0.40), moduleBody);
   let frontierAngle = scene.construction.x * TAU - 2.22;
   let frontierOffset = wrappedAngleDifference(frontierAngle, phi);
   let constructionUnits = exp(-pow(frontierOffset / 0.18, 2.0))
@@ -310,7 +318,7 @@ fn sampleRingSource(origin: vec3f, direction: vec3f, winding: f32) -> RingSample
   let maintenanceUnits = pow(max(0.5 + 0.5 * cos(arcProgress * TAU * 36.0 - scene.viewport_time.z * 0.7), 0.0), 72.0);
   let emission = built * orderGain * (
     metal * (0.72 + rail * 1.18)
-      + vec3f(2.4, 0.70, 0.075) * collector * 1.42
+      + vec3f(0.52, 1.14, 2.25) * collector * 1.07
       + vec3f(0.20, 0.78, 2.10) * navigation * 1.12
       + vec3f(0.18, 0.72, 2.60) * (constructionUnits * 1.35 + maintenanceUnits * 0.42)
   );
@@ -437,7 +445,11 @@ fn fragment_main(@builtin(position) frag: vec4f) -> @location(0) vec4f {
   let criticalRadius = PHOTON_RADIUS * clamp(1.0 - kerrBias * 0.085, 0.88, 1.12);
   let photonHint = photonRingHint(minimumRadius, criticalRadius) * (0.16 + criticalRefinement * 0.84);
   var color = radiance + transmittance * source;
-  color += vec3f(1.0, 0.57, 0.16) * photonHint * 0.11;
+  // Thin champagne edge, brighter on the approaching side. Keep the
+  // interior as ray-traced shadow rather than filling it with bloom.
+  let rimAsymmetry = smoothstep(-0.85, 0.75, -orbitSide);
+  color += mix(vec3f(0.34, 0.075, 0.025), vec3f(1.14, 0.68, 0.33), rimAsymmetry)
+    * photonHint * 0.23;
   let boundaryBlend = smoothstep(boundary * 0.76, boundary, impact);
   color = mix(color, directGrid, boundaryBlend);
   return vec4f(max(color, vec3f(0.0)), 1.0);

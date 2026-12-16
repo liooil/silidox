@@ -49,6 +49,7 @@
 
   opening = Opening?.create({
     autoContinueOnRendererFailure: true,
+    cinematicLayout: true,
     getState: () => state,
     onStart({ restorePause }) {
       state.origin.pausedBeforeOpening = Boolean(restorePause);

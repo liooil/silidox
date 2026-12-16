@@ -82,10 +82,12 @@ fn fragment_main(@builtin(position) frag: vec4f) -> @location(0) vec4f {
   let uv = frag.xy / max(dimensions, vec2f(1.0));
   let sceneColor = textureSampleLevel(hdr_texture, linear_sampler, uv, 0.0).rgb;
   let bloom = textureSampleLevel(bloom_texture, linear_sampler, uv, 0.0).rgb;
-  var color = sceneColor * 0.82 + bloom * 0.34;
+  // Keep the white-hot highlights luminous while preserving the dark
+  // separation between plasma, shadow and the external construction ring.
+  var color = sceneColor * 0.93 + bloom * 0.22;
   let centered = uv * 2.0 - 1.0;
   let vignette = smoothstep(1.36, 0.22, length(centered * vec2f(0.78, 1.0)));
-  color *= 0.56 + vignette * 0.54;
+  color *= 0.64 + vignette * 0.43;
   color = acesToneMap(color);
   color = pow(max(color, vec3f(0.0)), vec3f(1.0 / 2.2));
   return vec4f(color, 1.0);

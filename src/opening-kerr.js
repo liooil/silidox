@@ -6,8 +6,10 @@
   const FALLBACK_CONTINUE_MS = 5000;
   const DEBUG_TIMELINE_SECONDS = 30;
   const OPENING_SHELL_HTML = `
-      <canvas class="opening-canvas opening-canvas-webgpu" id="kerrOpeningGpuCanvas" aria-hidden="true"></canvas>
-      <div class="opening-scrim" aria-hidden="true"></div>
+      <div class="opening-stage" aria-hidden="true">
+        <canvas class="opening-canvas opening-canvas-webgpu" id="kerrOpeningGpuCanvas"></canvas>
+        <div class="opening-scrim"></div>
+      </div>
 
       <div class="opening-hud">
         <div class="opening-titleblock">
@@ -67,6 +69,9 @@
         dispose: () => {},
       };
     }
+
+    if (options.cinematicLayout) els.root.dataset.layout = "cinema";
+    const renderStyle = { cinematic: Boolean(options.cinematicLayout) };
 
     let renderer = null;
     let active = false;
@@ -152,6 +157,7 @@
         const initialSourceMode = debugPlayback.enabled ? debugPlayback.sourceMode : "stars";
         els.root.dataset.sourceMode = initialSourceMode;
         renderer.render(initialTime, initialProgress, {
+          ...renderStyle,
           tracer: debugPlayback.tracer,
           sourceMode: initialSourceMode,
         });
@@ -226,6 +232,7 @@
       els.root.dataset.sourceMode = sourceMode;
       try {
         renderer.render(displayTime, progress, {
+          ...renderStyle,
           tracer: debugPlayback.enabled && debugPlayback.tracer,
           sourceMode,
         });
@@ -255,6 +262,7 @@
         els.root.dataset.sourceMode = debugPlayback.sourceMode;
         try {
           renderer.render(debugPlayback.timeSeconds, debugPlayback.progress, {
+            ...renderStyle,
             tracer: debugPlayback.tracer,
             sourceMode: debugPlayback.sourceMode,
           });

@@ -52,15 +52,15 @@
     const bandHeight = Math.max(96, minimumDimension * 0.34);
     const galaxy = context.createLinearGradient(0, -bandHeight, 0, bandHeight);
     galaxy.addColorStop(0, "rgba(7, 12, 24, 0)");
-    galaxy.addColorStop(0.33, "rgba(32, 45, 68, 0.18)");
-    galaxy.addColorStop(0.50, "rgba(84, 75, 70, 0.24)");
-    galaxy.addColorStop(0.66, "rgba(26, 42, 70, 0.17)");
+    galaxy.addColorStop(0.33, "rgba(15, 35, 61, 0.17)");
+    galaxy.addColorStop(0.50, "rgba(35, 39, 72, 0.19)");
+    galaxy.addColorStop(0.66, "rgba(20, 37, 59, 0.15)");
     galaxy.addColorStop(1, "rgba(5, 9, 20, 0)");
     context.fillStyle = galaxy;
     context.fillRect(-safeWidth, -bandHeight, safeWidth * 2, bandHeight * 2);
     context.restore();
 
-    const starCount = Math.min(2200, Math.max(420, Math.round((safeWidth * safeHeight) / 720)));
+    const starCount = Math.min(1550, Math.max(275, Math.round((safeWidth * safeHeight) / 1080)));
     for (let index = 0; index < starCount; index += 1) {
       const x = hash01(index * 11.73 + 2.17) * safeWidth;
       const baseY = hash01(index * 19.91 + 8.41);
@@ -73,7 +73,7 @@
       const energy = Math.pow(hash01(index * 41.31 + 1.27), 5.2);
       const radius = 0.35 + energy * 1.65;
       const warmth = hash01(index * 13.57 + 9.73);
-      const alpha = 0.20 + energy * 0.76;
+      const alpha = 0.12 + energy * 0.68;
       context.fillStyle =
         warmth > 0.82
           ? `rgba(255, 220, 174, ${alpha})`
