@@ -141,7 +141,7 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4f {
   const deckRadius = 32;
   const deckHalfWidth = 3.2;
 
-  namespace.createRingDeckInstances = function createRingDeckInstances() {
+  namespace.createRingDeckInstances = function createRingDeckInstances(section = "all") {
     const shapes = [];
     const bayLength = 2 * Math.PI * deckRadius / deckBays;
     const add = (angle, along, height, offset, length, tall, wide, finish) => {
@@ -149,6 +149,8 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4f {
     };
     for (let i = 0; i < deckBays; i++) {
       const angle = i * 2 * Math.PI / deckBays;
+      const far = i >= deckBays / 4 && i < 3 * deckBays / 4;
+      if (section !== "all" && far !== (section === "far")) continue;
       const beam = (offset, height, halfLength, tall, wide, finish = 0) => {
         add(angle, 0, height, offset, halfLength, tall, wide, finish);
       };
@@ -166,6 +168,12 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4f {
       beam(-3.03, 0.12, bayLength * 0.47, 0.11, 0.13, 2);
       beam(2.97, 0.49, bayLength * 0.545, 0.035, 0.045, 2);
       beam(2.97, 0.25, bayLength * 0.545, 0.023, 0.033, 2);
+      // Continuous inset strip and repeated marker lights give both lensed
+      // images the same visual signature as the deck under the camera.
+      beam(-3.15, 0.177, bayLength * 0.50, 0.023, 0.036, 6);
+      if (i % 4 === 2) {
+        add(angle, 0.20, 0.20, -3.11, 0.14, 0.048, 0.058, 3);
+      }
       add(angle, 0, 0.25, 2.97, 0.042, 0.26, 0.063, 2);
       add(angle, -0.21, 0.08, 1.52, 0.18, 0.021, 0.046, 3);
       add(angle, 0.0, 0.10, -1.53, 0.082, 0.018, 0.049, 4);
@@ -243,7 +251,7 @@ fn vertex_main(
   let focal = select(1.82, 1.60, resolution.x < resolution.y);
   // Register the separate lens image at the projected black-hole center.
   // Clip in homogeneous coordinates; deck plates can pass under the camera.
-  let focusDelta = vec3f(0.0, 10.7, 0.0) - eye;
+  let focusDelta = vec3f(0.0, 8.5, 0.0) - eye;
   let aimSlope = vec2f(dot(focusDelta, right), focusDelta.y) / dot(focusDelta, forward);
   let plane = vec2f(dot(delta, right), delta.y) - aimSlope * depth;
   let xy = rotate2(plane, -scene.camera.y) * focal + vec2f(scene.lens.x, -scene.lens.y) * depth;
@@ -289,8 +297,13 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4f {
     let fins = smoothstep(0.1, 0.46, abs(sin(input.local.x * 30.0)));
     color = vec3f(0.024, 0.039, 0.063) * (1.0 + fins * (0.8 + 1.1 * light));
   }
-  let haze = smoothstep(8.0, 48.0, input.view_depth);
+  let haze = smoothstep(8.0, 50.0, input.view_depth);
   color = mix(color, vec3f(0.028, 0.038, 0.062), haze * 0.78);
+  if (input.finish == 6.0) {
+    let phase = atan2(input.world.x, input.world.z);
+    let signal = 0.66 + 0.34 * sin(phase * 24.0 - scene.viewport_time.z * 3.0);
+    color = vec3f(0.04, 0.24, 0.42) * (0.64 + 0.36 * signal + 0.20 * scene.construction.y);
+  }
   return vec4f(color, 1.0);
 }
 `;

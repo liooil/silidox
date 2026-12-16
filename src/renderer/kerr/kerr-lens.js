@@ -51,6 +51,7 @@ struct SceneUniforms {
 @group(0) @binding(0) var<uniform> scene: SceneUniforms;
 @group(0) @binding(1) var grid_texture: texture_2d<f32>;
 @group(0) @binding(2) var grid_sampler: sampler;
+@group(0) @binding(3) var far_deck_texture: texture_2d<f32>;
 
 struct VertexOutput {
   @builtin(position) position: vec4f,
@@ -104,6 +105,28 @@ fn screenToGridUv(screen: vec2f) -> vec2f {
   let resolution = max(scene.viewport_time.xy, vec2f(1.0));
   let pixel = (screen * min(resolution.x, resolution.y) + resolution) * 0.5;
   return pixel / resolution;
+}
+
+// The distant half of the physical ring is a finite source, not glowing
+// material placed at the photon radius. Back-map the direct and inverted
+// images with a localized thin-lens approximation in image space.
+fn sampleLensedDeck(p: vec2f) -> vec4f {
+  let r2 = max(dot(p, p), 0.001);
+  let edge = smoothstep(0.38, 1.22, sqrt(r2));
+  let strength = 0.405 * (1.0 - edge);
+  let imageParity = 1.0 - strength / r2;
+  let sourceUv = screenToGridUv(scene.lens.xy + p * imageParity);
+  if (any(sourceUv < vec2f(0.0)) || any(sourceUv > vec2f(1.0))) {
+    return vec4f(0.0);
+  }
+  let deck = textureSampleLevel(far_deck_texture, grid_sampler, sourceUv, 0.0);
+  // The texture is premultiplied by coverage (transparent black outside steel).
+  let imageGain = select(0.70, 1.0, imageParity >= 0.0);
+  return vec4f(deck.rgb * imageGain, deck.a);
+}
+
+fn compositeDeck(sky: vec3f, deck: vec4f) -> vec3f {
+  return sky * (1.0 - deck.a) + deck.rgb;
 }
 
 fn rayPlaneToScreen(point: vec2f) -> vec2f {
@@ -341,7 +364,12 @@ fn fragment_main(@builtin(position) frag: vec4f) -> @location(0) vec4f {
   let boundary = scene.lens.w;
   let rayPlane = rotate2(vec2f(p.x, -p.y), roll) * worldScale;
   let impact = length(rayPlane);
-  let directGrid = sampleGrid(frag.xy / resolution);
+  let onDeck = scene.camera.w > 0.5;
+  var deck = vec4f(0.0);
+  if (onDeck) {
+    deck = sampleLensedDeck(p);
+  }
+  let directGrid = compositeDeck(sampleGrid(frag.xy / resolution), deck);
   if (impact >= boundary) {
     return vec4f(directGrid, 1.0);
   }
@@ -436,8 +464,9 @@ fn fragment_main(@builtin(position) frag: vec4f) -> @location(0) vec4f {
     let escapedDirection = normalize(direction);
     let winding = phi - initialPhi + abs(draggingAngle);
     source = sampleEscapedGrid(position, escapedDirection, winding);
-    // The diagnostic ring proxy is not part of the deck camera’s world.
-    if (escaped && scene.camera.w < 0.5) {
+    if (onDeck) {
+      source = compositeDeck(source, deck);
+    } else if (escaped) {
       let ring = sampleRingSource(position, escapedDirection, winding);
       source = mix(source, ring.emission, ring.opacity);
     }

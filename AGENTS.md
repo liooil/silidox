@@ -71,8 +71,8 @@ index.html
 ### `src/renderer/kerr/`
 
 - `grid-background.js`：生成正式开场的确定性程序化星空和调试页可切换的二维透镜校验源，上传为 WebGPU 纹理；
-- `kerr-lens.js`：Schwarzschild 轨道方程反向追迹基线、吸积盘、磁层、背景和远侧工程环透镜像；Kerr 自旋修正必须保持明确边界；
-- `ring-direct.js`：直接可见的实例化工程环和前景平台栅格化；黑洞附近的远侧环段由 shader 裁掉并交给透镜 pass 重建；
+- `kerr-lens.js`：Schwarzschild 轨道方程反向追迹基线、吸积盘、磁层、背景和远侧工程环透镜像；正式甲板视角对远侧实体使用屏幕空间薄透镜近似，调试全景保留程序化环源；Kerr 自旋修正必须保持明确边界；
+- `ring-direct.js`：实例化工程环、检修甲板与调试前景。正式开场将同一实体环分为远侧透镜源和直接可见的近侧甲板；
 - `energy-flow.js`：compute 驱动的环段状态、输能 ribbon 和施工单位；强透镜区域内的施工活动由环源代理重建；
 - `post-process.js`：HDR Bloom、曝光和 tone mapping；
 - `kerr-scene.js`：Render Graph、WebGPU 资源生命周期和按需像素读回；正式背景始终使用星空，调试页可以切换诊断源。

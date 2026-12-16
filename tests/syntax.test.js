@@ -46,6 +46,7 @@ test("kerr opening keeps the classic multi-pass renderer boundary", () => {
     "kerr-lens.fragment",
     "ring-direct.render",
     "ring-deck.render",
+    "far-ring-source.render",
     "foreground.render",
     "energy-ribbons.render",
     "bloom.render",
@@ -78,5 +79,27 @@ test("ring deck has one continuous backbone with separately detailed bays", () =
     assert.ok(Math.abs(bay.angle - i * spacing) < 1e-6);
     assert.equal(bay.offset, 0);
     assert.ok(Math.abs(bay.halfLength * 2 - 32 * spacing) < 1e-6);
+  }
+});
+
+test("the near deck and far lens source partition the same ring without dropping or duplicating parts", () => {
+  const scope = require("node:vm").createContext({});
+  require("node:vm").runInContext(
+    fs.readFileSync(path.join(root, "src/renderer/kerr/ring-direct.js"), "utf8"),
+    scope,
+  );
+  const create = scope.SilidoxKerr.createRingDeckInstances;
+  const near = create("near");
+  const far = create("far");
+  const all = create();
+  assert.equal(near.length + far.length, all.length);
+  const keys = (parts) => {
+    const rows = [];
+    for (let i = 0; i < parts.length; i += 8) rows.push(parts.slice(i, i + 8).join(","));
+    return rows;
+  };
+  assert.deepEqual([...keys(near), ...keys(far)].sort(), keys(all).sort());
+  for (let i = 0; i < far.length; i += 8) {
+    assert.ok(Math.cos(far[i]) <= 1e-6, "far source must not lens the deck under the camera");
   }
 });

@@ -55,7 +55,19 @@ index.html
 - `src/ui.js`：DOM 缓存、事件绑定、工作区和诊断界面渲染。
 - `src/app.js`：启动、固定步长时钟、模块编排、存档和下载。
 
-克尔开场的正式 Render Graph 顺序为：
+正式开场的 Render Graph 顺序为：
+
+```text
+far-ring-source.render
+  -> kerr-lens.fragment
+  -> ring-deck.render
+  -> bloom.render
+  -> tone-map.render
+```
+
+先将同一条实体环的远侧栅格化为透明的 HDR 源纹理。透镜 pass 以平滑衰减的屏幕空间薄透镜近似反查它的直接像和倒像，按光线捕获与前方吸积盘透过率合成；这不是对工程环光路的精确 Kerr 积分。近侧甲板随后独立绘制，不经过远侧光路的扭曲。近、远两侧共用几何与材质，不另画一条远环。
+
+调试全景保留独立的 Render Graph：
 
 ```text
 simulation.compute
@@ -68,7 +80,7 @@ simulation.compute
   -> tone-map.render
 ```
 
-调试全景中，`ring-direct.render` 消费与 compute pass 相同的环段 storage buffer；透镜 pass 中的程序化环源只负责远侧环和施工活动的弯曲像。正式开场不复用该代理或施工粒子：`ring-deck.render` 在透镜画面之后绘制同一条实体甲板的近、远两侧，再进入 Bloom，避免叠出正投影的第二个环。
+调试全景中，`ring-direct.render` 消费与 compute pass 相同的环段 storage buffer；透镜 pass 中的程序化环源只负责远侧环和施工活动的弯曲像。正式开场不复用该代理或施工粒子。
 
 正式开场把文案、WebGPU 画面和操作条放进三个不重叠的区域。竖屏以较宽取景保留巨构周边，横屏以较近取景突出阴影和吸积盘。吸积盘的白金高光、外缘暗红与蓝钢结构分别在各自的 pass 中着色，不是覆盖在黑洞前的屏幕特效。正式入口按画面方向限制绘制像素预算，调试入口仍保留独立取景和读回工具。
 

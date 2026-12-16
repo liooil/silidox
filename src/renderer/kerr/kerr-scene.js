@@ -28,6 +28,7 @@
       this.hdrTexture = null;
       this.bloomTexture = null;
       this.deckDepthTexture = null;
+      this.farDeckTexture = null;
       this.sourceCanvas = null;
       this.sourceTexture = null;
       this.sourceMode = "";
@@ -56,14 +57,17 @@
         usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
       });
       device.queue.writeBuffer(this.foregroundBuffer, 0, this.foregroundData);
-      const deckData = namespace.createRingDeckInstances();
-      this.deckPartCount = deckData.byteLength / PART_STRIDE;
+      const nearDeck = namespace.createRingDeckInstances("near");
+      const farDeck = namespace.createRingDeckInstances("far");
+      this.nearDeckCount = nearDeck.byteLength / PART_STRIDE;
+      this.farDeckCount = farDeck.byteLength / PART_STRIDE;
       this.deckBuffer = device.createBuffer({
         label: "silidox-kerr-deck-parts",
-        size: deckData.byteLength,
+        size: nearDeck.byteLength + farDeck.byteLength,
         usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
       });
-      device.queue.writeBuffer(this.deckBuffer, 0, deckData);
+      device.queue.writeBuffer(this.deckBuffer, 0, nearDeck);
+      device.queue.writeBuffer(this.deckBuffer, nearDeck.byteLength, farDeck);
       this.linearSampler = device.createSampler({
         label: "silidox-kerr-linear-sampler",
         magFilter: "linear",
@@ -287,25 +291,19 @@
         : configuredRatio;
       const width = Math.max(1, Math.round(cssWidth * this.pixelRatio));
       const height = Math.max(1, Math.round(cssHeight * this.pixelRatio));
-      if (this.deckDepthTexture && !cinematic) {
-        this.deckDepthTexture.destroy();
-        this.deckDepthTexture = null;
-      }
       const nextSourceMode = namespace.normalizeSourceMode(sourceMode);
       if (
         this.canvas.width === width
         && this.canvas.height === height
         && this.hdrTexture
         && this.sourceMode === nextSourceMode
-      ) {
-        if (cinematic && !this.deckDepthTexture) this.createDeckDepthTexture(width, height);
-        return;
-      }
+        && Boolean(this.farDeckTexture) === cinematic
+      ) return;
       this.canvas.width = width;
       this.canvas.height = height;
       this.destroyFrameTextures();
       this.sourceMode = nextSourceMode;
-      if (cinematic) this.createDeckDepthTexture(width, height);
+      if (cinematic) this.createDeckTextures(width, height);
       if (!this.sourceCanvas) {
         this.sourceCanvas = namespace.createSourceCanvas(width, height, nextSourceMode);
       } else {
@@ -345,7 +343,11 @@
       });
       this.lensBindGroup = this.device.createBindGroup({
         layout: this.lensPipeline.getBindGroupLayout(0),
-        entries: sourceEntries,
+        entries: [
+          ...sourceEntries,
+          // The diagnostic lens has a procedural ring and never samples this slot.
+          { binding: 3, resource: (this.farDeckTexture || this.sourceTexture).createView() },
+        ],
       });
       this.bloomBindGroup = this.device.createBindGroup({
         layout: this.bloomPipeline.getBindGroupLayout(0),
@@ -364,7 +366,13 @@
       });
     }
 
-    createDeckDepthTexture(width, height) {
+    createDeckTextures(width, height) {
+      this.farDeckTexture = this.device.createTexture({
+        label: "silidox-kerr-far-deck-source",
+        size: [width, height],
+        format: HDR_FORMAT,
+        usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+      });
       this.deckDepthTexture = this.device.createTexture({
         label: "silidox-kerr-deck-depth",
         size: [width, height],
@@ -400,12 +408,14 @@
       this.device.queue.writeBuffer(this.uniformBuffer, 0, this.uniformData);
 
       const encoder = this.device.createCommandEncoder({ label: "silidox-kerr-render-graph" });
-      if (!cinematic) this.encodeSimulation(encoder);
-      this.encodeSky(encoder);
-      this.encodeLens(encoder);
       if (cinematic) {
-        this.encodeRingDeck(encoder);
+        this.encodeRingDeck(encoder, true);
+        this.encodeLens(encoder, true);
+        this.encodeRingDeck(encoder, false);
       } else {
+        this.encodeSimulation(encoder);
+        this.encodeSky(encoder);
+        this.encodeLens(encoder, false);
         this.encodeRing(encoder);
         this.encodeForeground(encoder);
         this.encodeEnergy(encoder);
@@ -445,15 +455,22 @@
       pass.end();
     }
 
-    encodeLens(encoder) {
+    encodeLens(encoder, cinematic) {
       const pass = encoder.beginRenderPass({
         label: "kerr-lens.fragment",
         colorAttachments: [
-          { view: this.hdrTexture.createView(), loadOp: "load", storeOp: "store" },
+          {
+            view: this.hdrTexture.createView(),
+            loadOp: cinematic ? "clear" : "load",
+            clearValue: { r: 0, g: 0, b: 0, a: 1 },
+            storeOp: "store",
+          },
         ],
       });
-      const scissor = this.lensScissor();
-      pass.setScissorRect(scissor.x, scissor.y, scissor.width, scissor.height);
+      if (!cinematic) {
+        const scissor = this.lensScissor();
+        pass.setScissorRect(scissor.x, scissor.y, scissor.width, scissor.height);
+      }
       pass.setPipeline(this.lensPipeline);
       pass.setBindGroup(0, this.lensBindGroup);
       pass.draw(3);
@@ -474,11 +491,17 @@
       pass.end();
     }
 
-    encodeRingDeck(encoder) {
+    encodeRingDeck(encoder, far) {
+      const target = far ? this.farDeckTexture : this.hdrTexture;
       const pass = encoder.beginRenderPass({
-        label: "ring-deck.render",
+        label: far ? "far-ring-source.render" : "ring-deck.render",
         colorAttachments: [
-          { view: this.hdrTexture.createView(), loadOp: "load", storeOp: "store" },
+          {
+            view: target.createView(),
+            loadOp: far ? "clear" : "load",
+            clearValue: { r: 0, g: 0, b: 0, a: 0 },
+            storeOp: "store",
+          },
         ],
         depthStencilAttachment: {
           view: this.deckDepthTexture.createView(),
@@ -490,7 +513,7 @@
       pass.setPipeline(this.deckPipeline);
       pass.setBindGroup(0, this.deckBindGroup);
       pass.setVertexBuffer(0, this.deckBuffer);
-      pass.draw(36, this.deckPartCount);
+      pass.draw(36, far ? this.farDeckCount : this.nearDeckCount, 0, far ? this.nearDeckCount : 0);
       pass.end();
     }
 
@@ -629,10 +652,12 @@
       this.bloomTexture?.destroy();
       this.sourceTexture?.destroy();
       this.deckDepthTexture?.destroy();
+      this.farDeckTexture?.destroy();
       this.hdrTexture = null;
       this.bloomTexture = null;
       this.sourceTexture = null;
       this.deckDepthTexture = null;
+      this.farDeckTexture = null;
     }
 
     dispose() {
