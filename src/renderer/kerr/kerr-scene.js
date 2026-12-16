@@ -2,6 +2,16 @@
 (function defineSilidoxKerrScene(global) {
   const namespace = (global.SilidoxKerr = global.SilidoxKerr || {});
   const HDR_FORMAT = "rgba16float";
+  const DEPTH_FORMAT = "depth24plus";
+  const PART_STRIDE = 32;
+  const partLayout = {
+    arrayStride: PART_STRIDE,
+    stepMode: "instance",
+    attributes: [
+      { shaderLocation: 0, offset: 0, format: "float32x4" },
+      { shaderLocation: 1, offset: 16, format: "float32x4" },
+    ],
+  };
   const UNIFORM_FLOATS = 16;
   const MAX_PIXEL_RATIO = 2;
 
@@ -17,6 +27,7 @@
       this.pendingReadback = null;
       this.hdrTexture = null;
       this.bloomTexture = null;
+      this.deckDepthTexture = null;
       this.sourceCanvas = null;
       this.sourceTexture = null;
       this.sourceMode = "";
@@ -45,6 +56,14 @@
         usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
       });
       device.queue.writeBuffer(this.foregroundBuffer, 0, this.foregroundData);
+      const deckData = namespace.createRingDeckInstances();
+      this.deckPartCount = deckData.byteLength / PART_STRIDE;
+      this.deckBuffer = device.createBuffer({
+        label: "silidox-kerr-deck-parts",
+        size: deckData.byteLength,
+        usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
+      });
+      device.queue.writeBuffer(this.deckBuffer, 0, deckData);
       this.linearSampler = device.createSampler({
         label: "silidox-kerr-linear-sampler",
         magFilter: "linear",
@@ -61,6 +80,7 @@
       const skyModule = shaderModule("silidox-kerr-sky-shader", namespace.skyShader);
       const lensModule = shaderModule("silidox-kerr-lens-shader", namespace.lensShader);
       const ringModule = shaderModule("silidox-kerr-ring-direct-shader", namespace.ringDirectShader);
+      const deckModule = shaderModule("silidox-kerr-ring-deck-shader", namespace.ringDeckShader);
       const simulationModule = shaderModule("silidox-kerr-simulation-shader", namespace.simulationShader);
       const foregroundModule = shaderModule("silidox-kerr-foreground-shader", namespace.foregroundShader);
       const energyModule = shaderModule("silidox-kerr-energy-render-shader", namespace.energyRenderShader);
@@ -70,6 +90,7 @@
         sky: skyModule,
         lens: lensModule,
         ring: ringModule,
+        deck: deckModule,
         simulation: simulationModule,
         foreground: foregroundModule,
         energy: energyModule,
@@ -103,22 +124,21 @@
         fragment: { module: ringModule, entryPoint: "fragment_main", targets: [{ format: HDR_FORMAT }] },
         primitive: { topology: "triangle-list" },
       });
+      this.deckPipeline = device.createRenderPipeline({
+        label: "silidox-kerr-ring-deck-pipeline",
+        layout: "auto",
+        vertex: { module: deckModule, entryPoint: "vertex_main", buffers: [partLayout] },
+        fragment: { module: deckModule, entryPoint: "fragment_main", targets: [{ format: HDR_FORMAT }] },
+        depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "less" },
+        primitive: { topology: "triangle-list" },
+      });
       this.foregroundPipeline = device.createRenderPipeline({
         label: "silidox-kerr-foreground-pipeline",
         layout: "auto",
         vertex: {
           module: foregroundModule,
           entryPoint: "vertex_main",
-          buffers: [
-            {
-              arrayStride: 32,
-              stepMode: "instance",
-              attributes: [
-                { shaderLocation: 0, offset: 0, format: "float32x4" },
-                { shaderLocation: 1, offset: 16, format: "float32x4" },
-              ],
-            },
-          ],
+          buffers: [partLayout],
         },
         fragment: {
           module: foregroundModule,
@@ -201,6 +221,10 @@
         layout: this.foregroundPipeline.getBindGroupLayout(0),
         entries: [uniformEntry],
       });
+      this.deckBindGroup = this.device.createBindGroup({
+        layout: this.deckPipeline.getBindGroupLayout(0),
+        entries: [uniformEntry],
+      });
       this.ringBindGroup = this.device.createBindGroup({
         layout: this.ringPipeline.getBindGroupLayout(0),
         entries: [uniformEntry, { binding: 1, resource: { buffer: this.segmentBuffer } }],
@@ -263,17 +287,25 @@
         : configuredRatio;
       const width = Math.max(1, Math.round(cssWidth * this.pixelRatio));
       const height = Math.max(1, Math.round(cssHeight * this.pixelRatio));
+      if (this.deckDepthTexture && !cinematic) {
+        this.deckDepthTexture.destroy();
+        this.deckDepthTexture = null;
+      }
       const nextSourceMode = namespace.normalizeSourceMode(sourceMode);
       if (
         this.canvas.width === width
         && this.canvas.height === height
         && this.hdrTexture
         && this.sourceMode === nextSourceMode
-      ) return;
+      ) {
+        if (cinematic && !this.deckDepthTexture) this.createDeckDepthTexture(width, height);
+        return;
+      }
       this.canvas.width = width;
       this.canvas.height = height;
       this.destroyFrameTextures();
       this.sourceMode = nextSourceMode;
+      if (cinematic) this.createDeckDepthTexture(width, height);
       if (!this.sourceCanvas) {
         this.sourceCanvas = namespace.createSourceCanvas(width, height, nextSourceMode);
       } else {
@@ -332,6 +364,15 @@
       });
     }
 
+    createDeckDepthTexture(width, height) {
+      this.deckDepthTexture = this.device.createTexture({
+        label: "silidox-kerr-deck-depth",
+        size: [width, height],
+        format: DEPTH_FORMAT,
+        usage: GPUTextureUsage.RENDER_ATTACHMENT,
+      });
+    }
+
     render(timeSeconds, progress, diagnostics = {}) {
       const cinematic = Boolean(diagnostics.cinematic);
       this.resize(diagnostics.sourceMode, cinematic);
@@ -347,24 +388,28 @@
         closure,
         0.91,
         diagnostics.tracer ? 1 : 0,
-        cinematic ? 0.0 : 0.10,
-        cinematic ? -0.015 : -0.15,
+        cinematic ? (portrait ? -0.09 : -0.14) : 0.10,
+        cinematic ? (portrait ? -0.34 : -0.31) : -0.15,
         cinematic ? (portrait ? 10.75 : 8.85) : 9.22,
         7.80,
         cinematic ? 1.36 : 1.24,
         cinematic ? -0.14 : -0.055,
         1.0,
-        0.0,
+        cinematic ? 1.0 : 0.0,
       ]);
       this.device.queue.writeBuffer(this.uniformBuffer, 0, this.uniformData);
 
       const encoder = this.device.createCommandEncoder({ label: "silidox-kerr-render-graph" });
-      this.encodeSimulation(encoder);
+      if (!cinematic) this.encodeSimulation(encoder);
       this.encodeSky(encoder);
       this.encodeLens(encoder);
-      this.encodeRing(encoder);
-      this.encodeForeground(encoder);
-      this.encodeEnergy(encoder);
+      if (cinematic) {
+        this.encodeRingDeck(encoder);
+      } else {
+        this.encodeRing(encoder);
+        this.encodeForeground(encoder);
+        this.encodeEnergy(encoder);
+      }
       this.encodeBloom(encoder);
 
       const currentTexture = this.context.getCurrentTexture();
@@ -426,6 +471,26 @@
       pass.setBindGroup(0, this.foregroundBindGroup);
       pass.setVertexBuffer(0, this.foregroundBuffer);
       pass.draw(6, this.foregroundData.length / 8);
+      pass.end();
+    }
+
+    encodeRingDeck(encoder) {
+      const pass = encoder.beginRenderPass({
+        label: "ring-deck.render",
+        colorAttachments: [
+          { view: this.hdrTexture.createView(), loadOp: "load", storeOp: "store" },
+        ],
+        depthStencilAttachment: {
+          view: this.deckDepthTexture.createView(),
+          depthLoadOp: "clear",
+          depthClearValue: 1,
+          depthStoreOp: "discard",
+        },
+      });
+      pass.setPipeline(this.deckPipeline);
+      pass.setBindGroup(0, this.deckBindGroup);
+      pass.setVertexBuffer(0, this.deckBuffer);
+      pass.draw(36, this.deckPartCount);
       pass.end();
     }
 
@@ -563,9 +628,11 @@
       this.hdrTexture?.destroy();
       this.bloomTexture?.destroy();
       this.sourceTexture?.destroy();
+      this.deckDepthTexture?.destroy();
       this.hdrTexture = null;
       this.bloomTexture = null;
       this.sourceTexture = null;
+      this.deckDepthTexture = null;
     }
 
     dispose() {
@@ -576,6 +643,7 @@
       this.segmentBuffer?.destroy();
       this.particleBuffer?.destroy();
       this.foregroundBuffer?.destroy();
+      this.deckBuffer?.destroy();
       this.device?.destroy();
     }
   }
@@ -585,6 +653,8 @@
       "skyShader",
       "lensShader",
       "ringDirectShader",
+      "ringDeckShader",
+      "createRingDeckInstances",
       "simulationShader",
       "foregroundShader",
       "energyRenderShader",

@@ -436,7 +436,8 @@ fn fragment_main(@builtin(position) frag: vec4f) -> @location(0) vec4f {
     let escapedDirection = normalize(direction);
     let winding = phi - initialPhi + abs(draggingAngle);
     source = sampleEscapedGrid(position, escapedDirection, winding);
-    if (escaped) {
+    // The diagnostic ring proxy is not part of the deck camera’s world.
+    if (escaped && scene.camera.w < 0.5) {
       let ring = sampleRingSource(position, escapedDirection, winding);
       source = mix(source, ring.emission, ring.opacity);
     }

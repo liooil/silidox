@@ -15,7 +15,7 @@
         <div class="opening-titleblock">
           <span>地球人类巨构工程 / 引力与时空数据</span>
           <h2 id="kerrOpeningTitle">克尔黑洞取能环</h2>
-          <p>
+          <p id="kerrOpeningSubtitle">
             施工阵列正在闭合。最后一组校准脉冲已经写入机体档案。
           </p>
         </div>
@@ -70,7 +70,10 @@
       };
     }
 
-    if (options.cinematicLayout) els.root.dataset.layout = "cinema";
+    if (options.cinematicLayout) {
+      els.root.dataset.layout = "cinema";
+      els.subtitle.textContent = "取能环内侧检修甲板。最后一组校准脉冲已经写入机体档案。";
+    }
     const renderStyle = { cinematic: Boolean(options.cinematicLayout) };
 
     let renderer = null;
@@ -396,6 +399,7 @@
       root,
       gpuCanvas: byId("kerrOpeningGpuCanvas"),
       enterBtn: byId("kerrOpeningEnter"),
+      subtitle: byId("kerrOpeningSubtitle"),
       progress: byId("kerrOpeningProgress"),
       spinReadout: byId("kerrSpinReadout"),
       beamReadout: byId("kerrBeamReadout"),

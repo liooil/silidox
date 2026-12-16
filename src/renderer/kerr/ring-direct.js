@@ -2,35 +2,7 @@
 (function defineSilidoxKerrDirectGeometry(global) {
   const namespace = (global.SilidoxKerr = global.SilidoxKerr || {});
 
-  namespace.ringDirectShader = /* wgsl */ `
-struct SceneUniforms {
-  viewport_time: vec4f,
-  construction: vec4f,
-  lens: vec4f,
-  camera: vec4f,
-}
-
-@group(0) @binding(0) var<uniform> scene: SceneUniforms;
-@group(0) @binding(1) var<storage, read> segments: array<vec4f>;
-
-struct VertexOutput {
-  @builtin(position) position: vec4f,
-  @location(0) world_normal: vec3f,
-  @location(1) screen_position: vec2f,
-  @location(2) module_state: vec4f,
-}
-
-const PI: f32 = 3.14159265359;
-const TAU: f32 = 6.28318530718;
-const RING_RADIUS: f32 = 9.25;
-const SEGMENT_COUNT: f32 = 144.0;
-
-fn rotate2(value: vec2f, angle: f32) -> vec2f {
-  let c = cos(angle);
-  let s = sin(angle);
-  return vec2f(c * value.x - s * value.y, s * value.x + c * value.y);
-}
-
+  const solidCube = /* wgsl */ `
 fn cubePosition(index: u32) -> vec3f {
   var vertices = array<vec3f, 36>(
     vec3f(-1.0, -1.0,  1.0), vec3f( 1.0, -1.0,  1.0), vec3f( 1.0,  1.0,  1.0),
@@ -60,6 +32,38 @@ fn cubeNormal(index: u32) -> vec3f {
   );
   return normals[index / 6u];
 }
+`;
+
+  namespace.ringDirectShader = /* wgsl */ `
+struct SceneUniforms {
+  viewport_time: vec4f,
+  construction: vec4f,
+  lens: vec4f,
+  camera: vec4f,
+}
+
+@group(0) @binding(0) var<uniform> scene: SceneUniforms;
+@group(0) @binding(1) var<storage, read> segments: array<vec4f>;
+
+struct VertexOutput {
+  @builtin(position) position: vec4f,
+  @location(0) world_normal: vec3f,
+  @location(1) screen_position: vec2f,
+  @location(2) module_state: vec4f,
+}
+
+const PI: f32 = 3.14159265359;
+const TAU: f32 = 6.28318530718;
+const RING_RADIUS: f32 = 9.25;
+const SEGMENT_COUNT: f32 = 144.0;
+
+fn rotate2(value: vec2f, angle: f32) -> vec2f {
+  let c = cos(angle);
+  let s = sin(angle);
+  return vec2f(c * value.x - s * value.y, s * value.x + c * value.y);
+}
+
+${solidCube}
 
 @vertex
 fn vertex_main(
@@ -127,6 +131,166 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4f {
     + vec3f(0.27, 0.73, 1.40) * collector * (0.36 + scene.construction.y * 0.52)
     + vec3f(0.06, 0.30, 0.82) * navigation
     + vec3f(0.29, 0.83, 1.55) * leading * (0.72 + 0.28 * sin(scene.viewport_time.z * 13.0));
+  return vec4f(color, 1.0);
+}
+`;
+
+  // Cinematic camera rides the service deck. Unlike the diagnostic overview,
+  // these opaque, world-space modules have perspective, parallax and depth.
+  const deckBays = 144;
+  const deckRadius = 32;
+  const deckHalfWidth = 3.2;
+
+  namespace.createRingDeckInstances = function createRingDeckInstances() {
+    const shapes = [];
+    const bayLength = 2 * Math.PI * deckRadius / deckBays;
+    const add = (angle, along, height, offset, length, tall, wide, finish) => {
+      shapes.push(angle, along, height, offset, length, tall, wide, finish);
+    };
+    for (let i = 0; i < deckBays; i++) {
+      const angle = i * 2 * Math.PI / deckBays;
+      const beam = (offset, height, halfLength, tall, wide, finish = 0) => {
+        add(angle, 0, height, offset, halfLength, tall, wide, finish);
+      };
+      // Continuous load-bearing ring, with individual deck plates above it.
+      beam(0, -0.58, bayLength * 0.50, 0.58, deckHalfWidth, 0);
+      beam(0, 0.02, bayLength * 0.48, 0.055, 1.44, 1);
+      beam(2.18, 0.04, bayLength * 0.48, 0.08, 0.64, 1);
+      beam(-2.38, 0.06, bayLength * 0.46, 0.12, 0.60, 2);
+
+      // Buried power channels, barriers and spaced guide lights give the
+      // nearest bay a human-readable scale against the enormous radius.
+      beam(1.52, 0.025, bayLength * 0.52, 0.045, 0.055, 2);
+      beam(1.68, 0.018, bayLength * 0.52, 0.033, 0.035, 2);
+      beam(-1.53, 0.02, bayLength * 0.50, 0.046, 0.08, 2);
+      beam(-3.03, 0.12, bayLength * 0.47, 0.11, 0.13, 2);
+      beam(2.97, 0.49, bayLength * 0.545, 0.035, 0.045, 2);
+      beam(2.97, 0.25, bayLength * 0.545, 0.023, 0.033, 2);
+      add(angle, 0, 0.25, 2.97, 0.042, 0.26, 0.063, 2);
+      add(angle, -0.21, 0.08, 1.52, 0.18, 0.021, 0.046, 3);
+      add(angle, 0.0, 0.10, -1.53, 0.082, 0.018, 0.049, 4);
+
+      if (i % 3 === 1) {
+        // Collector shelves face inward rather than floating in front of
+        // the camera. Each successive set recedes along the same arc.
+        add(angle, -0.34, 0.23, -2.85, 0.072, 0.26, 0.21, 2);
+        add(angle, 0.34, 0.23, -2.85, 0.072, 0.26, 0.21, 2);
+        beam(-2.86, 0.34, bayLength * 0.35, 0.13, 0.27, 5);
+        beam(-2.96, 0.49, bayLength * 0.40, 0.041, 0.29, 2);
+        beam(-3.24, 0.37, bayLength * 0.31, 0.016, 0.020, 3);
+        beam(-3.17, -0.56, bayLength * 0.46, 0.17, 0.13, 2);
+      }
+    }
+    return new Float32Array(shapes);
+  };
+
+  namespace.ringDeckShader = /* wgsl */ `
+struct SceneUniforms {
+  viewport_time: vec4f,
+  construction: vec4f,
+  lens: vec4f,
+  camera: vec4f,
+}
+@group(0) @binding(0) var<uniform> scene: SceneUniforms;
+
+struct VertexOutput {
+  @builtin(position) position: vec4f,
+  @location(0) normal: vec3f,
+  @location(1) local: vec3f,
+  @location(2) world: vec3f,
+  @location(3) @interpolate(flat) finish: f32,
+  @location(4) view_depth: f32,
+}
+
+const RADIUS: f32 = ${deckRadius}.0;
+const NEAR: f32 = 0.12;
+
+${solidCube}
+
+fn rotate2(value: vec2f, angle: f32) -> vec2f {
+  let c = cos(angle);
+  let s = sin(angle);
+  return vec2f(c * value.x - s * value.y, s * value.x + c * value.y);
+}
+
+@vertex
+fn vertex_main(
+  @location(0) center: vec4f,
+  @location(1) part: vec4f,
+  @builtin(vertex_index) vertexIndex: u32,
+) -> VertexOutput {
+  let local = cubePosition(vertexIndex);
+  let centerRadius = RADIUS + center.w;
+  // Bend each bay around the same circular spine: deck, rails, and far rim
+  // stay part of one structure rather than drifting as separate overlays.
+  let angle = center.x + (center.y + local.x * part.x) / centerRadius;
+  let radial = vec3f(sin(angle), 0.0, cos(angle));
+  let tangent = vec3f(radial.z, 0.0, -radial.x);
+  let up = vec3f(0.0, 1.0, 0.0);
+  let world = radial * (centerRadius + local.z * part.z) + up * (center.z + local.y * part.y);
+
+  let azimuth = 0.021 + 0.042 * smoothstep(0.0, 8.0, scene.viewport_time.z);
+  let eyeRadial = vec3f(sin(azimuth), 0.0, cos(azimuth));
+  let eyeRadius = RADIUS + 0.36;
+  let eye = eyeRadial * eyeRadius + up * 1.10;
+  // A slightly oblique viewing direction makes the deck lead into the shot.
+  let bearing = azimuth - 0.29;
+  let forward = -vec3f(sin(bearing), 0.0, cos(bearing));
+  let right = vec3f(-forward.z, 0.0, forward.x);
+  let delta = world - eye;
+  let depth = dot(delta, forward);
+  let resolution = scene.viewport_time.xy;
+  let focal = select(1.82, 1.60, resolution.x < resolution.y);
+  // Register the separate lens image at the projected black-hole center.
+  // Clip in homogeneous coordinates; deck plates can pass under the camera.
+  let focusDelta = vec3f(0.0, 10.7, 0.0) - eye;
+  let aimSlope = vec2f(dot(focusDelta, right), focusDelta.y) / dot(focusDelta, forward);
+  let plane = vec2f(dot(delta, right), delta.y) - aimSlope * depth;
+  let xy = rotate2(plane, -scene.camera.y) * focal + vec2f(scene.lens.x, -scene.lens.y) * depth;
+  let clip = xy * min(resolution.x, resolution.y) / resolution;
+  let n = cubeNormal(vertexIndex);
+  var output: VertexOutput;
+  output.position = vec4f(clip, depth - NEAR, depth);
+  output.normal = tangent * n.x + up * n.y + radial * n.z;
+  output.local = local;
+  output.world = world;
+  output.finish = part.w;
+  output.view_depth = depth;
+  return output;
+}
+
+@fragment
+fn fragment_main(input: VertexOutput) -> @location(0) vec4f {
+  let n = normalize(input.normal);
+  let inward = normalize(vec3f(-input.world.x, 14.0, -input.world.z));
+  let light = max(dot(n, inward), 0.0);
+  let top = max(n.y, 0.0);
+  let plate = input.finish == 1.0;
+  let trim = input.finish == 2.0;
+  let rim = smoothstep(0.82, 0.99, max(abs(input.local.x), abs(input.local.z))) * top;
+  let darkSteel = vec3f(0.035, 0.052, 0.085);
+  let steel = select(darkSteel, vec3f(0.077, 0.119, 0.191), plate || trim);
+  var color = steel * (0.48 + light * 0.66) + vec3f(0.08, 0.029, 0.009) * light;
+  color *= 1.0 - rim * 0.34;
+  if (plate) {
+    let rib = smoothstep(0.91, 1.0, abs(sin(input.local.x * 11.0))) * top;
+    let inset = smoothstep(0.62, 0.68, abs(input.local.z)) * (1.0 - smoothstep(0.71, 0.77, abs(input.local.z)));
+    color *= 1.0 - 0.36 * inset * top;
+    let stripe = smoothstep(0.64, 0.72, input.local.z) * (1.0 - smoothstep(0.77, 0.86, input.local.z));
+    color += vec3f(0.021, 0.032, 0.043) * rib + vec3f(0.23, 0.13, 0.047) * stripe * top;
+  }
+  if (input.finish == 3.0 || input.finish == 4.0) {
+    let phase = atan2(input.world.x, input.world.z);
+    let pulse = pow(max(0.5 + 0.5 * cos(phase * 12.0 - scene.viewport_time.z * 3.1), 0.0), 8.0);
+    let emitter = select(vec3f(0.91, 0.39, 0.095), vec3f(0.095, 0.49, 0.76), input.finish == 3.0);
+    color = emitter * (0.36 + 0.44 * pulse + 0.30 * scene.construction.y);
+  }
+  if (input.finish == 5.0) {
+    let fins = smoothstep(0.1, 0.46, abs(sin(input.local.x * 30.0)));
+    color = vec3f(0.024, 0.039, 0.063) * (1.0 + fins * (0.8 + 1.1 * light));
+  }
+  let haze = smoothstep(8.0, 48.0, input.view_depth);
+  color = mix(color, vec3f(0.028, 0.038, 0.062), haze * 0.78);
   return vec4f(color, 1.0);
 }
 `;

@@ -45,11 +45,38 @@ test("kerr opening keeps the classic multi-pass renderer boundary", () => {
     "simulation.compute",
     "kerr-lens.fragment",
     "ring-direct.render",
+    "ring-deck.render",
     "foreground.render",
     "energy-ribbons.render",
     "bloom.render",
     "tone-map.render",
   ]) {
     assert.match(scene, new RegExp(pass.replace(".", "\\.")));
+  }
+});
+
+test("ring deck has one continuous backbone with separately detailed bays", () => {
+  const scope = require("node:vm").createContext({});
+  require("node:vm").runInContext(
+    fs.readFileSync(path.join(root, "src/renderer/kerr/ring-direct.js"), "utf8"),
+    scope,
+  );
+  const instances = scope.SilidoxKerr.createRingDeckInstances();
+  const backbone = [];
+  let lights = 0;
+  for (let i = 0; i < instances.length; i += 8) {
+    const [angle, along, y, offset, halfLength, height, width, finish] = instances.slice(i, i + 8);
+    assert.ok([angle, along, y, offset, halfLength, height, width, finish].every(Number.isFinite));
+    assert.ok(halfLength > 0 && height > 0 && width > 0);
+    if (finish === 0) backbone.push({ angle, halfLength, offset, width });
+    if (finish === 3 || finish === 4) lights++;
+  }
+  assert.equal(backbone.length, 144);
+  assert.ok(lights >= backbone.length * 2);
+  const spacing = 2 * Math.PI / backbone.length;
+  for (const [i, bay] of backbone.entries()) {
+    assert.ok(Math.abs(bay.angle - i * spacing) < 1e-6);
+    assert.equal(bay.offset, 0);
+    assert.ok(Math.abs(bay.halfLength * 2 - 32 * spacing) < 1e-6);
   }
 });

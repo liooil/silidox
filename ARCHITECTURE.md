@@ -43,10 +43,10 @@ index.html
 - `src/data.js`：静态资源、森林与地下二叉矿路、建设、控制器与设备 I/O 定义；不读取存档或 DOM。
 - `src/renderer/kerr/grid-background.js`：生成正式开场使用的确定性程序化星空，以及调试页可切换的二维透镜校验源；两种源画布都上传为 WebGPU 纹理，不作为 Canvas 渲染降级。
 - `src/renderer/kerr/kerr-lens.js`：以 Schwarzschild 无量纲轨道方程建立稳定的反向光线追迹基线，并在明确边界内加入实时视觉用 Kerr 自旋修正；负责黑洞阴影、吸积盘、磁层、背景和远侧工程环的多重透镜像。该修正用于表现 frame dragging 与非对称临界曲线，不宣称为精确 Kerr 度规积分。
-- `src/renderer/kerr/ring-direct.js`：栅格化直接可见的实例化工程环和前景平台。黑洞附近的远侧环段直接像由 shader 裁掉，并由透镜 pass 重建；近侧环、黑洞区域外的远侧环和前景结构继续作为实体绘制。
+- `src/renderer/kerr/ring-direct.js`：正式开场用带深度测试的透视视角，从取能环内侧检修甲板观察。分段甲板、护栏、输能轨和远侧环段共用同一圆弧，镜头沿环体短距离移动。调试全景保留原来的正投影环和施工前景。
 - `src/renderer/kerr/energy-flow.js`：compute shader 更新环段闭合状态、外围冷色输能 ribbon 和施工单位，独立 render pass 读取 storage buffer；强透镜区域内的施工活动由环源代理重建，区域外单位允许直接投影。
 - `src/renderer/kerr/post-process.js`：从 `rgba16float` 场景提取 Bloom，并统一执行曝光、tone mapping 与显示 gamma。
-- `src/renderer/kerr/kerr-scene.js`：组织 compute、星空或诊断源、局部透镜、实体工程环、前景、能流、Bloom 和最终合成的 Render Graph，并为调试页的像素检查提供按需读回。正式入口始终选择星空；只有调试入口可以切换诊断源平面。
+- `src/renderer/kerr/kerr-scene.js`：组织星空或诊断源、局部透镜、环体、Bloom 和最终合成，并支持调试像素读回。正式开场始终选择星空及甲板 pass；调试全景可切换诊断源，并显示旧的环段、前景及能流。
 - `src/opening-kerr.js`：只负责克尔黑洞取能环开场的 DOM、生命周期、时间轴与视觉状态；WebGPU 不可用时只显示建设记录文字状态，不维护低保真画布降级，也不推进确定性模拟。
 - `src/simulation.js`：确定性的资源、停机、移动、建设、控制与阶段推进；不访问 DOM 或 localStorage。
 - `src/inner-landscape.js`：内景确定性内核；节点灵流、灵压、温度、杂质、稳定度推进与四类故障检测；不访问 DOM 或 localStorage。
@@ -68,7 +68,7 @@ simulation.compute
   -> tone-map.render
 ```
 
-`ring-direct.render` 消费与 compute pass 相同的环段 storage buffer。它只提供直接实体像；透镜 pass 中的程序化环源只提供远侧环和施工活动的弯曲像，二者不能互相替代。
+调试全景中，`ring-direct.render` 消费与 compute pass 相同的环段 storage buffer；透镜 pass 中的程序化环源只负责远侧环和施工活动的弯曲像。正式开场不复用该代理或施工粒子：`ring-deck.render` 在透镜画面之后绘制同一条实体甲板的近、远两侧，再进入 Bloom，避免叠出正投影的第二个环。
 
 正式开场把文案、WebGPU 画面和操作条放进三个不重叠的区域。竖屏以较宽取景保留巨构周边，横屏以较近取景突出阴影和吸积盘。吸积盘的白金高光、外缘暗红与蓝钢结构分别在各自的 pass 中着色，不是覆盖在黑洞前的屏幕特效。正式入口按画面方向限制绘制像素预算，调试入口仍保留独立取景和读回工具。
 
