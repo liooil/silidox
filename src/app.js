@@ -48,6 +48,7 @@
   });
 
   opening = Opening?.create({
+    autoContinueOnRendererFailure: true,
     getState: () => state,
     onStart({ restorePause }) {
       state.origin.pausedBeforeOpening = Boolean(restorePause);

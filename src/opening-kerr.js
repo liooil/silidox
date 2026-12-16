@@ -1,6 +1,8 @@
 // Kerr black-hole extraction-ring opening lifecycle. Browser-only; no simulation logic here.
 (function defineSilidoxOpening(global) {
   const INTRO_SECONDS = 17;
+  const RENDERER_TIMEOUT_MS = 6000;
+  const FALLBACK_CONTINUE_MS = 5000;
   const DEBUG_TIMELINE_SECONDS = 30;
   const OPENING_SHELL_HTML = `
       <canvas class="opening-canvas opening-canvas-webgpu" id="kerrOpeningGpuCanvas" aria-hidden="true"></canvas>
@@ -48,7 +50,7 @@
         </ol>
         <div class="opening-progress" aria-hidden="true"><i id="kerrOpeningProgress"></i></div>
         <button class="opening-enter" id="kerrOpeningEnter">确认施工记忆</button>
-        <p id="kerrRendererStatus">等待渲染管线。</p>
+        <p id="kerrRendererStatus" role="status">等待渲染管线。</p>
       </div>
 `;
 
@@ -69,6 +71,8 @@
     let renderer = null;
     let active = false;
     let frameId = 0;
+    let initializationTimer = null;
+    let fallbackTimer = null;
     let renderRun = 0;
     let startedAt = 0;
     let debugLastFrameAt = 0;
@@ -118,6 +122,9 @@
       document.body.classList.add("opening-active");
       options.onStart?.({ restorePause });
       updateHud(0, "pending");
+      initializationTimer = global.setTimeout(() => {
+        showRendererFallback({ code: "timeout" }, runToken);
+      }, RENDERER_TIMEOUT_MS);
       void startRenderer(runToken);
       return true;
     }
@@ -131,9 +138,10 @@
         }
         const nextRenderer = await global.SilidoxKerr.createScene(els.gpuCanvas);
         if (!active || runToken !== renderRun) {
-          nextRenderer.dispose();
+          disposeRenderer(nextRenderer);
           return;
         }
+        clearInitializationTimer();
         renderer = nextRenderer;
         els.root.dataset.renderer = "webgpu";
         els.gpuCanvas.hidden = false;
@@ -146,17 +154,49 @@
           tracer: debugPlayback.tracer,
           sourceMode: initialSourceMode,
         });
+        void renderer.device?.lost?.then(() => {
+          showRendererFallback({ code: "device_lost" }, runToken);
+        });
         frameId = global.requestAnimationFrame(renderFrame);
       } catch (error) {
-        if (!active || runToken !== renderRun) return;
-        const failure = describeWebGpuFailure(error);
-        console.warn("Kerr opening WebGPU renderer unavailable", failure, error);
-        renderer = null;
-        els.root.dataset.renderer = "unsupported";
-        els.root.dataset.webgpuFailure = failure.code;
-        els.root.dataset.webgpuFailureDetail = failure.text;
-        els.gpuCanvas.hidden = true;
-        updateHud(1, "unsupported", failure.text);
+        showRendererFallback(error, runToken);
+      }
+    }
+
+    function clearInitializationTimer() {
+      if (initializationTimer !== null) global.clearTimeout(initializationTimer);
+      initializationTimer = null;
+    }
+
+    function disposeRenderer(instance) {
+      try {
+        instance?.dispose();
+      } catch (error) {
+        console.warn("Kerr opening renderer cleanup failed", error);
+      }
+    }
+
+    function showRendererFallback(error, runToken) {
+      if (!active || runToken !== renderRun) return;
+      const fallbackRun = ++renderRun;
+      clearInitializationTimer();
+      if (frameId) global.cancelAnimationFrame(frameId);
+      frameId = 0;
+      const previousRenderer = renderer;
+      renderer = null;
+      disposeRenderer(previousRenderer);
+
+      const failure = describeWebGpuFailure(error);
+      console.warn("Kerr opening WebGPU renderer unavailable", failure, error);
+      els.root.dataset.renderer = "unsupported";
+      els.root.dataset.webgpuFailure = failure.code;
+      els.root.dataset.webgpuFailureDetail = failure.text;
+      els.gpuCanvas.hidden = true;
+      updateHud(0, "unsupported", failure.text);
+      if (options.autoContinueOnRendererFailure) {
+        fallbackTimer = global.setTimeout(() => {
+          if (active && fallbackRun === renderRun) completeOpening();
+        }, FALLBACK_CONTINUE_MS);
       }
     }
 
@@ -182,11 +222,15 @@
       updateHud(progress, renderer.backend);
       const sourceMode = debugPlayback.enabled ? debugPlayback.sourceMode : "stars";
       els.root.dataset.sourceMode = sourceMode;
-      renderer.render(displayTime, progress, {
-        tracer: debugPlayback.enabled && debugPlayback.tracer,
-        sourceMode,
-      });
-      frameId = global.requestAnimationFrame(renderFrame);
+      try {
+        renderer.render(displayTime, progress, {
+          tracer: debugPlayback.enabled && debugPlayback.tracer,
+          sourceMode,
+        });
+        frameId = global.requestAnimationFrame(renderFrame);
+      } catch (error) {
+        showRendererFallback(error, renderRun);
+      }
     }
 
     function setDebugPlayback(patch = {}) {
@@ -207,10 +251,14 @@
       if (active && renderer && debugPlayback.enabled) {
         updateHud(debugPlayback.progress, renderer.backend);
         els.root.dataset.sourceMode = debugPlayback.sourceMode;
-        renderer.render(debugPlayback.timeSeconds, debugPlayback.progress, {
-          tracer: debugPlayback.tracer,
-          sourceMode: debugPlayback.sourceMode,
-        });
+        try {
+          renderer.render(debugPlayback.timeSeconds, debugPlayback.progress, {
+            tracer: debugPlayback.tracer,
+            sourceMode: debugPlayback.sourceMode,
+          });
+        } catch (error) {
+          showRendererFallback(error, renderRun);
+        }
       }
       return getDebugPlayback();
     }
@@ -245,6 +293,9 @@
     function updateHud(progress, backend, statusDetail = "") {
       const backendKey = String(backend).toLowerCase();
       const closure = constructionClosure(progress);
+      els.enterBtn.textContent = backendKey === "webgpu" && progress >= 1
+        ? "进入游戏"
+        : backendKey === "unsupported" ? "进入游戏" : "跳过开场";
       els.progress.style.width = `${Math.round(progress * 100)}%`;
       els.phaseReadout.textContent = `${String(Math.round(closure * 100)).padStart(2, "0")}%`;
       els.beamReadout.textContent =
@@ -259,8 +310,10 @@
         backendKey === "webgpu"
           ? "WEBGPU / MULTI-PASS KERR CONSTRUCTION"
           : backendKey === "unsupported"
-            ? statusDetail || "WEBGPU 不可用 / 建设记录文本"
-            : "GPU 管线初始化";
+            ? options.autoContinueOnRendererFailure
+              ? "此设备暂时无法播放巨构画面，5 秒后自动进入游戏。"
+              : statusDetail || "WEBGPU 不可用 / 建设记录文本"
+            : "正在准备巨构画面，可随时跳过。";
       const currentStep = progress < 0.34 ? 0 : progress < 0.72 ? 1 : 2;
       els.steps.forEach((step, index) => {
         step.classList.toggle("active", index <= currentStep);
@@ -272,8 +325,12 @@
       active = false;
       if (frameId) global.cancelAnimationFrame(frameId);
       frameId = 0;
-      renderer?.dispose();
+      clearInitializationTimer();
+      if (fallbackTimer !== null) global.clearTimeout(fallbackTimer);
+      fallbackTimer = null;
+      const previousRenderer = renderer;
       renderer = null;
+      disposeRenderer(previousRenderer);
       els.root.hidden = true;
       document.body.classList.remove("opening-active");
     }
@@ -340,6 +397,8 @@
     const code = String(error?.code || "unknown");
     const detail = String(error?.message || "").trim();
     const labels = {
+      timeout: "WEBGPU 初始化超时",
+      device_lost: "WEBGPU 设备连接丢失",
       no_api: "WEBGPU 未启用：navigator.gpu 不存在",
       no_adapter: "WEBGPU 未启用：未取得 GPUAdapter",
       no_device: "WEBGPU 设备创建失败",
