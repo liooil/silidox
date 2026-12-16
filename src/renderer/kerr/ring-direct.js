@@ -140,6 +140,8 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4f {
   const deckBays = 144;
   const deckRadius = 32;
   const deckHalfWidth = 3.2;
+  const farBeaconFinish = 7;
+  const farBeaconBays = new Set([62, 64, 67, 76, 79, 81]);
 
   namespace.createRingDeckInstances = function createRingDeckInstances(section = "all") {
     const shapes = [];
@@ -173,6 +175,9 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4f {
       beam(-3.15, 0.177, bayLength * 0.50, 0.023, 0.036, 6);
       if (i % 4 === 2) {
         add(angle, 0.20, 0.20, -3.11, 0.14, 0.048, 0.058, 3);
+      }
+      if (farBeaconBays.has(i)) {
+        beam(-3.04, 0.31, bayLength * 0.35, 0.14, 0.12, farBeaconFinish);
       }
       add(angle, 0, 0.25, 2.97, 0.042, 0.26, 0.063, 2);
       add(angle, -0.21, 0.08, 1.52, 0.18, 0.021, 0.046, 3);
@@ -303,6 +308,13 @@ fn fragment_main(input: VertexOutput) -> @location(0) vec4f {
     let phase = atan2(input.world.x, input.world.z);
     let signal = 0.66 + 0.34 * sin(phase * 24.0 - scene.viewport_time.z * 3.0);
     color = vec3f(0.04, 0.24, 0.42) * (0.64 + 0.36 * signal + 0.20 * scene.construction.y);
+  }
+  if (input.finish == ${farBeaconFinish}.0) {
+    // Pulse the hardware BEFORE lensing so both views show the same timing.
+    let beat = fract((scene.viewport_time.z + 0.50) / 3.30);
+    let flash = smoothstep(0.01, 0.11, beat) * (1.0 - smoothstep(0.19, 0.37, beat));
+    let gain = select(0.27 + 1.45 * flash, 0.73, scene.camera.z > 0.5);
+    color = vec3f(0.065, 0.71, 1.19) * gain;
   }
   return vec4f(color, 1.0);
 }

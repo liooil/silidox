@@ -110,18 +110,37 @@ fn screenToGridUv(screen: vec2f) -> vec2f {
 // The distant half of the physical ring is a finite source, not glowing
 // material placed at the photon radius. Back-map the direct and inverted
 // images with a localized thin-lens approximation in image space.
-fn sampleLensedDeck(p: vec2f) -> vec4f {
+fn deckImageParity(p: vec2f) -> f32 {
   let r2 = max(dot(p, p), 0.001);
   let edge = smoothstep(0.38, 1.22, sqrt(r2));
-  let strength = 0.405 * (1.0 - edge);
-  let imageParity = 1.0 - strength / r2;
-  let sourceUv = screenToGridUv(scene.lens.xy + p * imageParity);
+  return 1.0 - 0.405 * (1.0 - edge) / r2;
+}
+
+fn sampleLensedDeck(p: vec2f) -> vec4f {
+  var ray = p;
+  var imageParity = deckImageParity(p);
+  var inverted = false;
+  if (p.y < 0.0) {
+    // Art-directed separation for the bent image: place it clear of the
+    // bright disk, without adding a second mesh or moving the primary image.
+    let secondaryRay = p * vec2f(0.88, 0.75);
+    let secondaryParity = deckImageParity(secondaryRay);
+    if (secondaryParity < 0.0) {
+      ray = secondaryRay;
+      imageParity = secondaryParity;
+      inverted = true;
+    }
+  }
+  if (!inverted && imageParity < 0.0) {
+    return vec4f(0.0);
+  }
+  let sourceUv = screenToGridUv(scene.lens.xy + ray * imageParity);
   if (any(sourceUv < vec2f(0.0)) || any(sourceUv > vec2f(1.0))) {
     return vec4f(0.0);
   }
   let deck = textureSampleLevel(far_deck_texture, grid_sampler, sourceUv, 0.0);
   // The texture is premultiplied by coverage (transparent black outside steel).
-  let imageGain = select(0.70, 1.0, imageParity >= 0.0);
+  let imageGain = select(1.0, 0.76, inverted);
   return vec4f(deck.rgb * imageGain, deck.a);
 }
 

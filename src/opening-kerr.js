@@ -74,7 +74,6 @@
       els.root.dataset.layout = "cinema";
       els.subtitle.textContent = "取能环内侧检修甲板。最后一组校准脉冲已经写入机体档案。";
     }
-    const renderStyle = { cinematic: Boolean(options.cinematicLayout) };
 
     let renderer = null;
     let active = false;
@@ -97,6 +96,7 @@
     const reducedMotion = Boolean(
       global.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches,
     );
+    const renderStyle = { cinematic: Boolean(options.cinematicLayout), reducedMotion };
 
     els.enterBtn.addEventListener("click", completeOpening);
 

@@ -99,7 +99,13 @@ test("the near deck and far lens source partition the same ring without dropping
     return rows;
   };
   assert.deepEqual([...keys(near), ...keys(far)].sort(), keys(all).sort());
+  let signalBeacons = 0;
   for (let i = 0; i < far.length; i += 8) {
     assert.ok(Math.cos(far[i]) <= 1e-6, "far source must not lens the deck under the camera");
+    if (far[i + 7] === 7) signalBeacons++;
+  }
+  assert.equal(signalBeacons, 6);
+  for (let i = 0; i < near.length; i += 8) {
+    assert.notEqual(near[i + 7], 7, "the shared pulse should come from the far-side beacons only");
   }
 });

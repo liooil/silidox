@@ -6,7 +6,7 @@ const { test } = require("bun:test");
 
 const source = fs.readFileSync(path.join(__dirname, "../src/opening-kerr.js"), "utf8");
 
-function fixture(createScene, autoContinueOnRendererFailure = true) {
+function fixture(createScene, autoContinueOnRendererFailure = true, reducedMotion = false) {
   const timers = new Map();
   const frames = new Map();
   const elements = new Map();
@@ -28,6 +28,7 @@ function fixture(createScene, autoContinueOnRendererFailure = true) {
     SilidoxKerr: { createScene },
     document: { getElementById: element, body: element("body") },
     performance: { now: () => 0 },
+    matchMedia: () => ({ matches: reducedMotion }),
     console: { warn() {} },
     setTimeout: (callback, delay) => {
       timers.set(++serial, { callback, delay });
@@ -102,4 +103,18 @@ test("a mid-animation render error exits WebGPU; inspector keeps fallback open",
   assert.equal(disposed, 1);
   assert.equal(f.timers.size, 0);
   assert.equal(f.element("kerrOpening").hidden, false);
+});
+
+test("reduced-motion preference reaches the opening renderer", async () => {
+  for (const reducedMotion of [true, false]) {
+    const options = [];
+    const f = fixture(async () => ({
+      backend: "webgpu",
+      render(time, progress, style) { options.push(style); },
+    }), true, reducedMotion);
+    f.opening.play();
+    await Promise.resolve();
+    assert.equal(f.element("kerrOpening").dataset.renderer, "webgpu");
+    assert.equal(options[0].reducedMotion, reducedMotion);
+  }
 });

@@ -402,7 +402,7 @@
         7.80,
         cinematic ? 1.36 : 1.24,
         cinematic ? -0.14 : -0.055,
-        1.0,
+        diagnostics.reducedMotion ? 1.0 : 0.0,
         cinematic ? 1.0 : 0.0,
       ]);
       this.device.queue.writeBuffer(this.uniformBuffer, 0, this.uniformData);
