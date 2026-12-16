@@ -26,10 +26,13 @@ function performCheckedAction(state, budget, action, payload = null) {
 }
 
 
-function heartbeatThreeTimes(state, budget = null) {
+function completePrologue(state, budget = null) {
   performCheckedAction(state, budget, "heartbeat");
-  performCheckedAction(state, budget, "heartbeat");
-  performCheckedAction(state, budget, "heartbeat");
+  performCheckedAction(state, budget, "prologueRoute");
+  performCheckedAction(state, budget, "prologueScan");
+  performCheckedAction(state, budget, "prologueSync");
+  advanceFor(state, Data.PROLOGUE_RULES.cycleMs + Data.PROLOGUE_RULES.quietWindowMs);
+  performCheckedAction(state, budget, "prologueExplore");
 }
 
 
@@ -82,7 +85,7 @@ function startAndFinish(state, jobId, budget = null) {
 
 
 function reachConfirmedAnomaly(state, budget = null) {
-  heartbeatThreeTimes(state, budget);
+  completePrologue(state, budget);
   pickupAllBranches(state, budget);
   performCheckedAction(state, budget, "installController", "heart");
   startAndFinish(state, "mineHead", budget);
@@ -120,12 +123,13 @@ function testOpeningRouteBudget() {
     Data.JOBS.bench.durationMs +
     Data.JOBS.generator.durationMs +
     Data.JOBS.sensor.durationMs +
-    Data.JOBS.anomalySample.durationMs * 3;
+    Data.JOBS.anomalySample.durationMs * 3 +
+    Data.PROLOGUE_RULES.cycleMs + Data.PROLOGUE_RULES.quietWindowMs;
   const estimatedActiveMs =
     machineMs + budget.actions * Data.PROGRESSION_RULES.manualActionWindowMs;
 
   assert.equal(state.clock.elapsedMs, machineMs);
-  assert.equal(budget.actions, 51);
+  assert.equal(budget.actions, 53);
   assert.ok(
     estimatedActiveMs >= Data.PROGRESSION_RULES.openingMinMs &&
       estimatedActiveMs <= Data.PROGRESSION_RULES.openingMaxMs,
@@ -166,9 +170,10 @@ function testInitialRecovery() {
   assert.equal(state.clock.savedAt, 0);
   assert.equal(state.unlocks.environment, false);
 
-  heartbeatThreeTimes(state);
-  assert.equal(state.resources.core, 100);
-  assert.equal(state.resources.energy, 27);
+  completePrologue(state);
+  assert.equal(state.resources.core, 75);
+  assert.equal(state.resources.energy, 30);
+  assert.equal(state.milestones.manualHeartbeats, 1);
   assert.equal(state.unlocks.environment, true);
   assert.equal(state.controllers.heart.available, true);
   assert.equal(state.stage, "survival");
@@ -203,7 +208,7 @@ function testOpeningOriginPersistence() {
 
 function testForestFuelLoop() {
   const state = Simulation.createState();
-  heartbeatThreeTimes(state);
+  completePrologue(state);
   assert.deepEqual(state.world.trees, []);
   assert.deepEqual(state.world.branches, Data.TRACK.branches);
   assert.deepEqual(state.world.branchRespawn, {});
@@ -233,10 +238,10 @@ function testForestFuelLoop() {
     state.world.branchRespawn[Data.TRACK.branches[1]],
     undefined,
   );
-  assert.equal(state.resources.energy, 26);
+  assert.equal(state.resources.energy, 29);
   assert.equal(Simulation.performAction(state, "burnWood"), true);
   assert.equal(state.resources.wood, Data.FOREST_RULES.woodPerBranch - 1);
-  assert.equal(state.resources.energy, 34);
+  assert.equal(state.resources.energy, 37);
   assert.equal(state.unlocks.workshop, true);
   assert.equal(state.controllers.pickup.available, true);
 
@@ -252,7 +257,7 @@ function testForestFuelLoop() {
   assert.equal(state.controllers.drive.available, true);
 
   const treeState = Simulation.createState();
-  heartbeatThreeTimes(treeState);
+  completePrologue(treeState);
   treeState.world.branches = [];
   treeState.world.position = Data.TRACK.trees[0];
   treeState.world.trees = [Data.TRACK.trees[0]];
@@ -270,7 +275,7 @@ function testForestFuelLoop() {
 
 function testWoodGenerator() {
   const state = Simulation.createState();
-  heartbeatThreeTimes(state);
+  completePrologue(state);
   state.structures.generator = true;
   state.resources.energy = 10;
   state.resources.wood = 2;
@@ -282,7 +287,7 @@ function testWoodGenerator() {
 
 function testBinaryTreeMining() {
   const state = Simulation.createState();
-  heartbeatThreeTimes(state);
+  completePrologue(state);
   pickupAllBranches(state);
   assert.equal(Simulation.performAction(state, "installController", "heart"), true);
   startAndFinish(state, "mineHead");
@@ -339,6 +344,7 @@ function testBinaryTreeMining() {
 
 function testRecoverableShutdown() {
   const state = Simulation.createState();
+  completePrologue(state);
   state.resources.core = 0.1;
   state.resources.energy = 0;
   Simulation.advance(state, Data.STEP_MS);
@@ -357,7 +363,7 @@ function testRecoverableShutdown() {
 
 function testLadderOptimizationBenefit() {
   const preset = Simulation.createState();
-  heartbeatThreeTimes(preset);
+  completePrologue(preset);
   preset.resources.wood = 10;
   assert.equal(
     Simulation.performAction(preset, "installController", "heart"),
@@ -391,7 +397,7 @@ function testLadderOptimizationBenefit() {
 
 function testControllerEdgeCases() {
   const state = Simulation.createState();
-  heartbeatThreeTimes(state);
+  completePrologue(state);
   state.resources.wood = 10;
   state.structures.bench = true;
   state.stage = "workshop";
@@ -408,7 +414,7 @@ function testControllerEdgeCases() {
 
 function testControllerPauseToManual() {
   const state = Simulation.createState();
-  heartbeatThreeTimes(state);
+  completePrologue(state);
   state.resources.wood = 10;
   assert.equal(
     Simulation.performAction(state, "installController", "heart"),
@@ -486,7 +492,7 @@ function testNoImplicitOfflineCatchupAndLegacyArchive() {
 
 function testAutomationPlan() {
   const state = Simulation.createState();
-  heartbeatThreeTimes(state);
+  completePrologue(state);
   state.resources.wood = 10;
   Simulation.performAction(state, "installController", "heart");
   Simulation.performAction(state, "setControllerMode", {
@@ -751,6 +757,58 @@ function testIndustryStatePersistence() {
   assert.equal(migrated.structures.mineHead, true);
   assert.equal(migrated.unlocks.mining, true);
 }
+
+test("prologue power routing, static archive and repeatable passive sample", () => {
+  const state = Simulation.createState();
+  const act = (name) => Simulation.performAction(state, name);
+  const reload = (value) => Simulation.normalizeState(JSON.parse(JSON.stringify(value)));
+  const rules = Data.PROLOGUE_RULES;
+  advanceFor(state, 120000);
+  assert.equal(state.resources.core, 25);
+  assert.equal(state.world.position, Data.TRACK.start);
+  assert.equal(act("prologueExplore"), false);
+  assert.equal(act("prologueScan"), false);
+
+  assert.equal(act("heartbeat"), true);
+  assert.equal(act("heartbeat"), false);
+  assert.equal(act("prologueScan"), false);
+  assert.equal(act("prologueRoute"), true);
+  assert.equal(act("prologueScan"), true);
+  assert.equal(act("prologueRoute"), true);
+  assert.equal(act("prologueSync"), false);
+  assert.equal(act("prologueRoute"), true);
+  assert.equal(act("prologueSync"), true);
+  advanceFor(state, rules.quietWindowMs);
+  assert.equal(state.prologue.samples, 1);
+  assert.equal(state.unlocks.environment, false);
+  const resumed = reload(state);
+  resumed.clock.paused = true;
+  advanceFor(resumed, rules.cycleMs);
+  assert.deepEqual(resumed.prologue, state.prologue);
+  resumed.clock.paused = false;
+  advanceFor(resumed, rules.cycleMs);
+  assert.equal(resumed.prologue.phase, "signal");
+  assert.equal(resumed.prologue.samples, 2);
+  assert.equal(resumed.anomaly.confirmed, false, "a remote hint is not the later in-mine proof");
+  assert.equal(resumed.world.minePath, null);
+  assert.equal(Simulation.performAction(resumed, "prologueExplore"), true);
+  assert.equal(reload(resumed).prologue.samples, 2, "retain the early signal after entering the forest");
+  assert.equal(Simulation.performAction(resumed, "prologueExplore"), false);
+});
+
+test("old saves keep forest access and previously completed pulses", () => {
+  const old = Simulation.createState();
+  delete old.prologue;
+  old.milestones.manualHeartbeats = 2;
+  assert.equal(Simulation.normalizeState(old).prologue.phase, "scan");
+  old.unlocks.environment = true;
+  old.stage = "survival";
+  old.resources.wood = 7;
+  const loaded = Simulation.normalizeState(old);
+  assert.equal(loaded.prologue.phase, "done");
+  assert.equal(loaded.unlocks.environment, true);
+  assert.equal(loaded.resources.wood, 7);
+});
 
 test("initial recovery unlocks survival", testInitialRecovery);
 test("opening origin completion persists", testOpeningOriginPersistence);

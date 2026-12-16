@@ -15,6 +15,15 @@
     },
   };
 
+  const PROLOGUE_RULES = Object.freeze({
+    powerUnits: 3,
+    scanPower: 2,
+    cycleMs: 2000,
+    quietWindowMs: 1250,
+    ringSignature: Object.freeze([0, 1, 0, 1, 1, 0, 0, 1]),
+    noisyTrace: Object.freeze([1, 1, 0, 1, 1, 1, 0, 1]),
+  });
+
   const RESOURCE_LIMITS = {
     core: 100,
     energy: 100,
@@ -346,6 +355,7 @@
     LADDER_STORAGE_KEY,
     LEGACY_LADDER_STORAGE_KEY,
     OPENING_ORIGINS,
+    PROLOGUE_RULES,
     RESOURCE_LIMITS,
     STARTING_RESOURCES,
     TRACK,

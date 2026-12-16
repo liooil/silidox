@@ -1,6 +1,7 @@
 // Kerr black-hole extraction-ring opening lifecycle. Browser-only; no simulation logic here.
 (function defineSilidoxOpening(global) {
-  const INTRO_SECONDS = 17;
+  const INTRO_SECONDS = 8;
+  const CONSTRUCTION_SECONDS = 17;
   const RENDERER_TIMEOUT_MS = 6000;
   const FALLBACK_CONTINUE_MS = 5000;
   const DEBUG_TIMELINE_SECONDS = 30;
@@ -13,8 +14,7 @@
           <span>地球人类巨构工程 / 引力与时空数据</span>
           <h2 id="kerrOpeningTitle">克尔黑洞取能环</h2>
           <p>
-            施工节点在远距安全轨道铺设赤道取能带。黑洞阴影、光子环和吸积盘用于校准测地线，
-            金属环段的直接像由实体管线绘制，远侧环的多重像由局部克尔透镜重新构成。
+            施工阵列正在闭合。最后一组校准脉冲已经写入机体档案。
           </p>
         </div>
 
@@ -142,6 +142,7 @@
           return;
         }
         clearInitializationTimer();
+        startedAt = debugLastFrameAt = performance.now();
         renderer = nextRenderer;
         els.root.dataset.renderer = "webgpu";
         els.gpuCanvas.hidden = false;
@@ -215,7 +216,8 @@
         progress = debugPlayback.progress;
       } else {
         const elapsed = Math.max(0, (now - startedAt) / 1000);
-        displayTime = reducedMotion ? Math.min(elapsed, 4.5) : elapsed;
+        const cinematicTime = elapsed * CONSTRUCTION_SECONDS / INTRO_SECONDS;
+        displayTime = reducedMotion ? Math.min(cinematicTime, 4.5) : cinematicTime;
         progress = Math.min(1, elapsed / INTRO_SECONDS);
       }
       debugLastFrameAt = now;
@@ -308,7 +310,9 @@
               : `${(64 + closure * 420).toFixed(1)} PW`;
       els.status.textContent =
         backendKey === "webgpu"
-          ? "WEBGPU / MULTI-PASS KERR CONSTRUCTION"
+          ? !debugPlayback.enabled && progress >= 0.9
+            ? "轨道遥测中断。施工记录只剩最后一组脉冲。"
+            : "取能环施工记录 · 校准脉冲已归档"
           : backendKey === "unsupported"
             ? options.autoContinueOnRendererFailure
               ? "此设备暂时无法播放巨构画面，5 秒后自动进入游戏。"

@@ -5,6 +5,7 @@
     CONTROL_CONTEXTS,
     FOREST_RULES,
     INNER_RULES,
+    PROLOGUE_RULES,
     JOBS,
     MINING_RULES,
     RESOURCE_LIMITS,
@@ -31,6 +32,15 @@
       // click between mousedown and mouseup by replacing the button element.
       els.pauseBtn.addEventListener("pointerdown", () => handlers.onAction("togglePause"));
       els.heartbeatBtn.addEventListener("pointerdown", () => handlers.onPrimaryAction());
+      els.prologueRoute.addEventListener("click", () => handlers.onAction("prologueRoute"));
+      els.prologueAction.addEventListener("click", () => {
+        const action = els.prologueAction.dataset.action;
+        if (!action) return;
+        handlers.onAction(action);
+        if (action === "prologueExplore" && handlers.getState().unlocks.environment) {
+          selectWorkspace("environment");
+        }
+      });
       els.moveBtn.addEventListener("pointerdown", () => handlers.onAction("move"));
       els.reverseBtn.addEventListener("pointerdown", () => handlers.onAction("reverse"));
       els.pickupBtn.addEventListener("pointerdown", () => handlers.onAction("pickup"));
@@ -175,7 +185,55 @@
       if (!unlocked) selectWorkspace("body");
     }
 
+    function formatWaveform(pulses) {
+      return pulses.map((pulse) => pulse ? "▆" : "▁").join(" ");
+    }
+
+    function renderPrologue(state) {
+      const visible = Simulation.inPrologue(state) && !state.shutdown;
+      els.prologueConsole.hidden = !visible;
+      els.regularBodyGrid.hidden = visible;
+      if (!visible) return;
+      const { phase, route, samples } = state.prologue;
+      const sensorPath = route === "sensor";
+      const { powerUnits, scanPower, ringSignature, noisyTrace } = PROLOGUE_RULES;
+      const sensorPower = sensorPath ? scanPower : powerUnits - scanPower;
+
+      els.prologuePower.hidden = phase === "pulse";
+      els.prologueCorePower.textContent = `${powerUnits - sensorPower} / ${powerUnits}`;
+      els.prologueSensorPower.textContent = `${sensorPower} / ${scanPower} 所需`;
+      els.prologueRoute.hidden = !["scan", "noise"].includes(phase);
+      els.prologueRoute.disabled = state.clock.paused;
+      els.prologueRoute.textContent = sensorPath ? "恢复核心冗余" : "把辅助供电切给传感器";
+
+      const hasTrace = phase === "noise" || phase === "sync" || phase === "signal";
+      els.prologueTraces.hidden = !hasTrace;
+      els.prologueArchiveTrace.textContent = formatWaveform(ringSignature);
+      els.prologueTraceLabel.textContent = phase === "signal" ? "停发后 · 同一节律" :
+        samples ? "静默读数 1 / 2" : "当前接收 · 起搏干扰";
+      els.prologueLiveTrace.textContent = formatWaveform(samples ? ringSignature : noisyTrace);
+
+      const views = {
+        pulse: ["核心掉线。隔离电容还够起搏一次。", "释放一次起搏", "由隔离电容供电", "heartbeat"],
+        scan: ["低功率监听有信号，但分不清来源。母线只有 3 格供电，核心冗余与主动扫描不能同时全开。", "扫描未知信号", "传感器需要 2 格供电", "prologueScan"],
+        noise: ["每次起搏都会盖住读数。门控模块可以等起搏过去再采样。", "启用静默门控", "自动比对两次读数", "prologueSync"],
+        sync: [
+          samples ? "第一份读数已记录。已关闭探测发射器，等下一次静默窗口。" : "等待起搏过去，取第一份干净读数。",
+          "正在采样", `${samples} / 2 份读数`, "",
+        ],
+        signal: ["探测发射器已经关闭，林地下方却仍传回和巨构档案相同的节律。巧合，还是同一种装置？", "去林地追查", "先找供能与勘探材料", "prologueExplore"],
+      };
+      const [message, title, detail, action] = views[phase];
+      if (els.prologueReadout.textContent !== message) els.prologueReadout.textContent = message;
+      els.prologueAction.dataset.action = action;
+      els.prologueAction.querySelector("strong").textContent = title;
+      els.prologueAction.querySelector("span").textContent = detail;
+      els.prologueAction.disabled =
+        state.clock.paused || !action || (["scan", "noise"].includes(phase) && !sensorPath);
+    }
+
     function renderBody(state, status) {
+      renderPrologue(state);
       const core = state.resources.core;
       els.coreGauge.style.width = `${core}%`;
       els.coreGauge.style.background =
@@ -207,11 +265,9 @@
         els.heartbeatBtn.disabled =
           state.resources.energy < SURVIVAL_RULES.manualHeartbeatEnergy ||
           state.clock.paused;
-        els.heartbeatHint.textContent =
-          `手动完成 ${Math.min(3, state.milestones.manualHeartbeats)}/3 次。` +
-          (state.controllers.heart.available
-            ? " 核心控制器现在可以安装。"
-            : " 重复之后，可以让控制器接管。");
+        els.heartbeatHint.textContent = state.controllers.heart.available
+          ? "可以手动起搏，也可以安装控制器接管。"
+          : "必要时释放一次核心脉冲。";
       }
 
       renderControllerCards(els.bodyControllerList, state, status, ["heart"]);
@@ -1041,6 +1097,18 @@
       emergencyStatus: byId("emergencyStatus"),
       emergencyCharge: byId("emergencyCharge"),
       bodyControllerList: byId("bodyControllerList"),
+      regularBodyGrid: byId("regularBodyGrid"),
+      prologueConsole: byId("prologueConsole"),
+      prologueReadout: byId("prologueReadout"),
+      prologuePower: byId("prologuePower"),
+      prologueCorePower: byId("prologueCorePower"),
+      prologueSensorPower: byId("prologueSensorPower"),
+      prologueTraces: byId("prologueTraces"),
+      prologueArchiveTrace: byId("prologueArchiveTrace"),
+      prologueTraceLabel: byId("prologueTraceLabel"),
+      prologueLiveTrace: byId("prologueLiveTrace"),
+      prologueAction: byId("prologueAction"),
+      prologueRoute: byId("prologueRoute"),
       track: byId("track"),
       environmentTitle: byId("environmentTitle"),
       environmentDescription: byId("environmentDescription"),

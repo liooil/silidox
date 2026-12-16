@@ -58,7 +58,7 @@
       <section class="directive-band" aria-labelledby="objectiveLabel">
         <div>
           <span id="objectiveLabel">当前目标</span>
-          <p id="objectiveText">手动释放三次核心脉冲，让机体恢复响应。</p>
+          <p id="objectiveText">用隔离电容手动起搏一次，把机体唤醒。</p>
         </div>
         <div
           class="stage-progress"
@@ -100,7 +100,28 @@
             <p>当前机体仍然遵守物理规律。核心稳定、能源供给和维修能力缺一不可。</p>
           </header>
 
-          <div class="body-grid">
+          <section class="prologue-console" id="prologueConsole" aria-labelledby="prologueTitle" hidden>
+            <div class="section-heading">
+              <div><span>事故后 · 本地诊断</span><h3 id="prologueTitle">应急电路</h3></div>
+            </div>
+            <p id="prologueReadout" role="status"></p>
+            <dl class="prologue-power" id="prologuePower" aria-label="母线供电" hidden>
+              <div><dt>核心供电</dt><dd id="prologueCorePower"></dd></div>
+              <div><dt>传感器供电</dt><dd id="prologueSensorPower"></dd></div>
+            </dl>
+            <div class="prologue-traces" id="prologueTraces" hidden>
+              <div><span>巨构档案</span><samp id="prologueArchiveTrace" aria-label="档案脉冲"></samp></div>
+              <div><span id="prologueTraceLabel">当前接收</span><samp id="prologueLiveTrace"></samp></div>
+            </div>
+            <div class="prologue-actions">
+              <button class="primary-action" type="button" id="prologueAction">
+                <strong>释放一次起搏</strong><span>由隔离电容供电</span>
+              </button>
+              <button class="prologue-route" type="button" id="prologueRoute" hidden>切换供电</button>
+            </div>
+          </section>
+
+          <div class="body-grid" id="regularBodyGrid">
             <section class="core-console" aria-labelledby="coreTitle">
               <div class="section-heading">
                 <div>
@@ -120,7 +141,7 @@
                   <strong>释放核心脉冲</strong>
                   <span>消耗 1 能源，恢复 25% 核心</span>
                 </button>
-                <p id="heartbeatHint">手动完成 0/3 次。重复之后，可以让控制器接管。</p>
+                <p id="heartbeatHint">需要时可以手动起搏，或交给控制器。</p>
               </div>
 
               <div class="emergency-status" id="emergencyStatus" hidden>

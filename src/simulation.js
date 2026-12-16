@@ -8,6 +8,7 @@
     JOBS,
     MINING_RULES,
     OPENING_ORIGINS,
+    PROLOGUE_RULES,
     RESEARCH_MODEL,
     RESOURCE_LIMITS,
     STARTING_RESOURCES,
@@ -20,6 +21,7 @@
     return {
       version: 2,
       origin: createOriginState(false),
+      prologue: createPrologue(),
       stage: "recovery",
       clock: {
         elapsedMs: 0,
@@ -103,7 +105,7 @@
       legacyArchive,
       logs: [
         createLog("info", "损坏前最后可恢复记录：克尔黑洞取能环。", 0),
-        createLog("warn", "核心循环尚未稳定。释放三次手动脉冲以恢复机体。", 0),
+        createLog("warn", "核心主电路掉线。隔离电容足以起搏一次，等待操作。", 0),
         createLog("info", "当前只能读取最低限度的机体状态。", 0),
       ],
     };
@@ -349,8 +351,96 @@
         );
     }
 
+    base.prologue = normalizePrologue(value.prologue, base);
     applyDerivedUnlocks(base);
     return base;
+  }
+
+  function createPrologue(phase = "pulse", route = "core") {
+    return { phase, route, sampleMs: 0, samples: 0 };
+  }
+
+  function normalizePrologue(value, state) {
+    // Old saves that reached the forest keep their progress. Earlier saves
+    // carry a prior manual pulse into the new console instead of resetting.
+    if (state.unlocks.environment || state.stage !== "recovery") {
+      const p = createPrologue("done");
+      if (value?.phase === "done" && value.samples === 2) p.samples = 2;
+      return p;
+    }
+    if (!value || typeof value !== "object") {
+      return createPrologue(state.milestones.manualHeartbeats > 0 ? "scan" : "pulse");
+    }
+    const phases = ["pulse", "scan", "noise", "sync", "signal"];
+    const phase = phases.includes(value.phase) ? value.phase : "pulse";
+    const p = createPrologue(phase, value.route === "sensor" ? "sensor" : "core");
+    if (phase === "sync") {
+      p.route = "sensor";
+      p.sampleMs = finite(value.sampleMs, 0, PROLOGUE_RULES.cycleMs - STEP_MS);
+      p.samples = Math.floor(finite(value.samples, 0, 1));
+    }
+    if (phase === "signal") p.samples = 2;
+    return p;
+  }
+
+  function inPrologue(state) {
+    return !state.unlocks.environment && state.prologue.phase !== "done";
+  }
+
+  function prologueAction(state, action) {
+    const p = state.prologue;
+    if (!inPrologue(state) || state.clock.paused || state.shutdown) return false;
+    if (action === "heartbeat" && p.phase === "pulse") {
+      // Isolated boot power is independent of the damaged main bus.
+      addResource(state, "core", SURVIVAL_RULES.heartbeatRestore);
+      state.milestones.manualHeartbeats += 1;
+      state.controllers.heart.outputCount += 1;
+      p.phase = "scan";
+      log(state, "good", "隔离电容完成一次起搏。主电路恢复，检测到林地下方有窄带信号。");
+      return true;
+    }
+    if (action === "prologueRoute" && ["scan", "noise"].includes(p.phase)) {
+      p.route = p.route === "core" ? "sensor" : "core";
+      return true;
+    }
+    if (action === "prologueScan" && p.phase === "scan" && p.route === "sensor") {
+      p.phase = "noise";
+      log(state, "warn", "宽窗扫描被起搏脉冲盖住。改用门控，只在两次起搏之间读数。");
+      return true;
+    }
+    if (action === "prologueSync" && p.phase === "noise" && p.route === "sensor") {
+      p.phase = "sync";
+      p.sampleMs = 0;
+      return true;
+    }
+    if (action === "prologueExplore" && p.phase === "signal") {
+      p.phase = "done";
+      p.route = "core";
+      state.unlocks.environment = true;
+      state.controllers.heart.available = true;
+      addResource(state, "core", Math.max(0, 75 - state.resources.core));
+      state.stage = "survival";
+      log(state, "good", "锁定林地下方的信号，主电路完成自检，地表执行器已解锁。");
+      return true;
+    }
+    return false;
+  }
+
+  function advancePrologue(state, deltaMs) {
+    const p = state.prologue;
+    if (p.phase !== "sync") return;
+    const previous = p.sampleMs;
+    p.sampleMs += deltaMs;
+    if (previous < PROLOGUE_RULES.quietWindowMs && p.sampleMs >= PROLOGUE_RULES.quietWindowMs) {
+      p.samples += 1;
+      if (p.samples === 2) {
+        p.phase = "signal";
+        log(state, "good", "停发探测脉冲后，第二次仍收到同样节律。信号源未知。");
+        return;
+      }
+      log(state, "info", "第一次静默采样得到清晰回波。关闭探测发射器，再比对一次。");
+    }
+    p.sampleMs %= PROLOGUE_RULES.cycleMs;
   }
 
   function normalizeOriginState(value) {
@@ -499,6 +589,11 @@
         state.inner.active = false;
         state.inner.pulseMs = 0;
       }
+      return state;
+    }
+
+    if (inPrologue(state)) {
+      advancePrologue(state, boundedDelta);
       return state;
     }
 
@@ -685,6 +780,7 @@
     if (action === "completeOpening") return completeOpening(state);
     if (action === "emergencyPulse") return emergencyPulse(state);
     if (state.shutdown) return false;
+    if (inPrologue(state)) return prologueAction(state, action);
 
     if (action === "heartbeat") return manualHeartbeat(state);
     if (action === "move") return move(state, "manual");
@@ -725,11 +821,6 @@
     state.milestones.manualHeartbeats += 1;
     if (state.milestones.manualHeartbeats >= 3) {
       state.controllers.heart.available = true;
-    }
-    if (!state.unlocks.environment && state.resources.core >= 75) {
-      state.unlocks.environment = true;
-      state.stage = "survival";
-      log(state, "good", "核心响应稳定。环境执行器已经解除锁定。");
     }
     return true;
   }
@@ -1179,7 +1270,7 @@
       state.unlocks.mining = true;
     }
     if (state.milestones.digs >= 1) state.controllers.excavator.available = true;
-    if (state.resources.core >= 75 || state.stage !== "recovery") {
+    if (state.prologue.phase === "done" || state.stage !== "recovery") {
       state.unlocks.environment = true;
     }
     if (state.anomaly.confirmed) {
@@ -1579,8 +1670,20 @@
         ? "应急电容已经积蓄电荷，完成三次手动起搏。"
         : "机体处于低功耗停机，等待应急热差电容回充。";
     }
-    if (!state.unlocks.environment) return "手动释放三次核心脉冲，让机体恢复响应。";
-    if (woodGathered(state) === 0) return "沿森林地表移动，拾取掉落的树枝，收集第一批木材。";
+    if (inPrologue(state)) {
+      const p = state.prologue;
+      if (p.phase === "pulse") return "用隔离电容手动起搏一次，把机体唤醒。";
+      if (p.phase === "signal") return "发射器已关，但信号没有消失。去林地追查来源。";
+      if (p.route === "core") return "传感器功率不足。把辅助供电从核心冗余切到传感器。";
+      if (p.phase === "scan") return "监听林地信号，找出干扰来源。";
+      if (p.phase === "noise") return "核心起搏盖住了读数。用门控模块在静默窗口采样。";
+      return "正在比对两份静默读数，其中一份不发出探测脉冲。";
+    }
+    if (woodGathered(state) === 0) {
+      return state.prologue.samples === 2
+        ? "信号在林地下方。先拾取树枝，筹备供能与勘探工具。"
+        : "沿森林地表移动，拾取掉落的树枝，收集第一批木材。";
+    }
     if (state.milestones.fuelBurns === 0 && !state.structures.bench) {
       return "燃烧一份木材补充能源，再决定多少木材留作建设。";
     }
@@ -1636,7 +1739,9 @@
   }
 
   function stageProgress(state) {
-    if (state.stage === "recovery") return state.milestones.manualHeartbeats / 3;
+    if (inPrologue(state)) {
+      return { pulse: 0, scan: 0.22, noise: 0.5, sync: 0.65 + state.prologue.samples * 0.15, signal: 1 }[state.prologue.phase] ?? 0;
+    }
     if (state.stage === "survival") {
       return (
         Math.min(2, woodGathered(state)) + Math.min(1, state.milestones.fuelBurns)
@@ -1669,6 +1774,7 @@
     objective,
     innerMetrics,
     stageProgress,
+    inPrologue,
     atBoundary,
     treeAtPosition,
     branchAtPosition,

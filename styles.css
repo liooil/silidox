@@ -611,6 +611,39 @@ dl {
   background: rgba(232, 241, 235, 0.42);
 }
 
+.prologue-console {
+  display: grid;
+  gap: 14px;
+  max-width: 700px;
+  padding: clamp(14px, 3vw, 28px);
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+}
+
+.prologue-console p { margin: 0; line-height: 1.65; }
+.prologue-power, .prologue-traces {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+.prologue-power div, .prologue-traces div {
+  display: grid;
+  gap: 6px;
+  padding: 8px 10px;
+  border-left: 2px solid var(--cyan);
+  background: var(--surface);
+}
+.prologue-power dt, .prologue-traces span { color: var(--muted); font-size: 12px; }
+.prologue-power dd { margin: 0; }
+.prologue-traces samp {
+  white-space: nowrap;
+  font-size: clamp(9px, 2.8vw, 15px);
+  color: var(--cyan);
+}
+.prologue-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.prologue-actions .primary-action { flex: 1 1 180px; min-height: 62px; }
+.prologue-route { flex: 1 1 145px; min-height: 44px; }
 .core-action {
   display: grid;
   gap: 9px;

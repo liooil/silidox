@@ -75,11 +75,12 @@
   global.addEventListener("beforeunload", saveState);
 
   function runStep() {
+    const previousSamples = state.prologue.samples;
     Simulation.advance(state, STEP_MS, (programId, signals) =>
       Ladder.evaluateProgram(programId, signals),
     );
     saveAccumulator += STEP_MS;
-    if (saveAccumulator >= 1000) {
+    if (saveAccumulator >= 1000 || state.prologue.samples !== previousSamples) {
       saveAccumulator = 0;
       saveState();
     }
