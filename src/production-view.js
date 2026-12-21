@@ -96,14 +96,15 @@
       node.innerHTML = `<div><b>${P.recipes[id].name}</b><small></small></div>
         <label>${labels[key]}<select data-key="${key}">${options.join("")}</select></label>
         <button data-do="speed" hidden></button><button data-do="mode"></button>
-        <button data-do="program" title="梯形图控制" aria-label="编辑${P.recipes[id].name}梯形图">编程</button>
+        <button data-do="program" title="状态与规则" aria-label="编辑${P.recipes[id].name}规则">编程</button>
+        <div class="p-state" hidden></div>
         <div class="p-meter"><i></i></div>`;
       $("pMachines").append(node);
     }
 
-    const controls = Control.create({
+    const controls = global.SilidoxProductionEditor.create({
       getState: () => state, storageKey: key + ".ladder",
-      commit: (id, mode) => act("mode", { id, mode }),
+      commit: (id, program) => program ? act("install", { id, program }) : act("mode", { id, mode: "auto" }),
     });
 
     function tone(from, to, duration, type = "sine") {
@@ -176,7 +177,7 @@
         }
         if (action === "reset") {
           if (!global.confirm("重开这局生产进度？设备程序、旧版存档和另一入口的存档都会保留。")) return;
-          state = Sim.createState();
+          state = { ...Sim.createState(), programs: state.programs };
           view = "forest";
           history = [];
           serial = 0;
@@ -453,8 +454,8 @@
       if (count) text(tip, s.trace.active ? "点编程，把「测阵时暂停」加到采掘机和上料器。" :
         s.built.feeder ? "试着让上料器留木发电。点编程，对比一分钟的出锭量。" :
         s.built.drill ? "炼铁炉常断料？给采掘机试试「铁矿告急」。" :
-        s.built.logger ? "木材见底时，试试给采伐机装上「缺木先救急」。" :
-        "点编程 → 远行蓄电，看看多烧一块木能否让返程更稳。");
+        s.built.logger ? "木材见底时，试试给采伐机装上「紧急补给」。" :
+        "点编程 → 蓄电周期，试试低电点火、充足就停。");
       // Actual consumption includes smelting and fabrication, not just fuel.
       const t = s.clock.elapsedMs;
       if (!history.length || t - history.at(-1).t >= 1000) {
@@ -480,13 +481,15 @@
         speed.hidden = !s.built.gears || !Object.hasOwn(s.fast,id);
         text(speed, s.fast[id] ? "×2" : "×1");
         const toggle = node.querySelector('[data-do="mode"]');
-        text(toggle, ctrl.mode === "off" ? "已关" : ctrl.mode === "ladder" ? "程序" : "自动");
+        const programmed = ctrl.mode === "rules" || ctrl.mode === "ladder";
+        text(toggle, ctrl.mode === "off" ? "已关" : programmed ? "程序" : "自动");
         toggle.setAttribute("aria-pressed", ctrl.mode !== "off");
-        toggle.title = ctrl.mode !== "off" ? "暂停设备，保留进度" : ctrl.resume === "ladder" ? "恢复程序" : "恢复预设";
+        toggle.title = ctrl.mode !== "off" ? "暂停设备，保留进度" : ctrl.resume !== "auto" ? "恢复程序" : "恢复预设";
         const reason = Control.reason(s, id);
         let status, pct = 0;
         if (ctrl.mode === "off") status = "已停用";
         else if (ctrl.mode === "ladder" && !ctrl.on) status = reason;
+        else if (ctrl.mode === "rules" && !ctrl.on && !(id === "feeder" && s.heat)) status = "待机";
         else if (id === "generator") {
           status = s.r.wood ? "已发 " + s.auto.burned * P.generator + " 电" : "缺少木材";
           pct = s.r.energy / 100;
@@ -514,8 +517,11 @@
           pct = s.heat ? 1 - s.heat / (s.built.blast ? P.furnace.duration / 2 : P.furnace.duration) : 0;
         }
         const program = node.querySelector('[data-do="program"]');
-        program.title = reason || "编辑梯形图，对比 60 秒产出";
-        program.classList.toggle("installed", ctrl.mode === "ladder");
+        program.title = reason || "编辑状态和规则，对比 60 秒产出";
+        program.classList.toggle("installed", programmed);
+        const stateLine = node.querySelector(".p-state");
+        stateLine.hidden = ctrl.mode !== "rules";
+        if (!stateLine.hidden) text(stateLine, "当前 · " + Control.current(s, id).name + "　" + reason);
         if (ctrl.prefer && ctrl.on) status += id === "drill" ? " · 先补矿" : " · 先快送";
         text(node.querySelector("small"), status);
         bar(node.querySelector("i"), pct);

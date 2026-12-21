@@ -133,22 +133,22 @@
         <div class="p-heading"><h2 id="pcTitle"></h2><span>编辑中 · 游戏已暂停</span><button data-do="close">关闭</button></div>
         <div class="pc-body">
           <div class="pc-compose">
-            <div class="pc-tools"><b>试用方案</b><div id="pcTemplates"></div><button data-edit="basic">基础条件</button></div>
+            <div class="pc-tools"><b>试用</b><div id="pcTemplates"></div><button data-edit="basic">基础规则</button></div>
             <div id="pcExample"></div>
             <div id="pcDiff" aria-live="polite"></div>
-            <div class="pc-help">选条件，点「是 / 否」反转。同行条件要全部通过，控制同一动作的多行有一行接通即可。</div>
             <div id="pcEditor"></div>
-            <div class="pc-tools"><button data-edit="or">＋ 新梯级（或）</button><button id="pcUndo" data-edit="undo">撤销</button></div>
+            <div class="pc-help">每秒先按顺序检查转换，最多切换一次。再执行所在状态中首条满足的规则。没有命中就待机。</div>
           </div>
           <aside>
-            <b>当前信号</b><div id="pcSignals"></div>
+            <b id="pcCurrent"></b><div id="pcSignals"></div>
             <div id="pcDecision"></div><small id="pcGate"></small>
-            <h3>同一存档试跑</h3>
+            <h3>60 秒对照试跑</h3>
             <div id="pcReport"></div>
-            <div id="pcVerdict"></div><small>不再手动操作。高亮处有变化，试跑不写入存档。</small>
+            <div id="pcVerdict"></div><div id="pcTimeline"></div>
+            <small>两边从同一进度出发，不再手动操作。草稿从启动状态开始，不写入存档。</small>
           </aside>
         </div>
-        <footer><button data-edit="preset">恢复预设</button><button id="pcApply" class="p-main" data-edit="apply">应用并接管</button></footer>
+        <footer><button data-edit="preset">恢复预设</button><button id="pcUndo" data-edit="undo">撤销</button><span id="pcStart"></span><button id="pcApply" class="p-main" data-edit="apply">应用并接管</button></footer>
       </dialog>
       <dialog id="pBreath" aria-labelledby="ptEnd">
         <div class="pt-vision"><img src="./assets/wei.svg" alt="维"></div>
@@ -709,8 +709,10 @@
     <script src="./src/automation-plan.js"></script>
     <script src="./src/grove-view.js"></script>
     <script src="./src/ui.js"></script>
+    <script src="./src/production-rules.js"></script>
     <script src="./src/production.js"></script>
     <script src="./src/production-control.js"></script>
+    <script src="./src/production-editor.js"></script>
     <script src="./src/production-view.js"></script>
     <script src="./src/app.js"></script>
   </body>

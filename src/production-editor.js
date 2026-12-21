@@ -1,0 +1,348 @@
+// Natural-language rows and text edit the same expression nodes. The only
+// mutable program here is the draft. Installation goes through the simulation.
+(function productionEditor(global) {
+  const R = global.SilidoxRules, C = global.SilidoxControl, S = global.SilidoxProduction;
+  const P = global.SilidoxData.PRODUCTION;
+  const escape = value => String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+  const operators = { "<": "<", "<=": "≤", "==": "=", "!=": "≠", ">=": "≥", ">": ">" };
+  const select = (field, label, options, value) =>
+    `<select data-field="${field}" aria-label="${label}">${Object.entries(options).map(([key, text]) =>
+      `<option value="${escape(key)}"${key === value ? " selected" : ""}>${escape(text)}</option>`).join("")}</select>`;
+  const button = (action, title, disabled = false, label = title) =>
+    `<button data-edit="${action}" title="${label}" aria-label="${label}"${disabled ? " disabled" : ""}>${title}</button>`;
+  const literal = value => ({ op: "literal", value });
+  const signal = name => ({ op: "signal", name });
+  const logical = node => node.op === "&&" || node.op === "||";
+  const leaf = (tree, path) => [...path].reduce((node, part) => node[part], tree);
+  function replace(row, path, node) {
+    if (!path) row.when = node;
+    else leaf(row.when, path.slice(0,-1))[path.at(-1)] = node;
+  }
+
+  function create({ getState, storageKey, commit }) {
+    const $ = key => document.getElementById(key);
+    const dialog = $("pControl"), editor = $("pcEditor");
+    const ladder = global.SilidoxLadder;
+    ladder.init(null, { contexts: C.contexts, storageKey, programId: "generator" });
+    let id, spec, labels, draft, selected, examples, baseline, undo, textRow, editing, invalid;
+    const active = () => draft.states.find(st => st.id === selected);
+    const nameOf = key => draft.states.find(st => st.id === key).name;
+    const showHint = hint => { $("pcExample").textContent = hint; };
+
+    function open(machine) {
+      id = machine;
+      spec = R.schema(id);
+      labels = { ...spec.numbers, ...spec.flags };
+      const s = getState(), saved = s.programs[id], old = ladder.exportPrograms()[id];
+      examples = C.examples(id);
+      baseline = C.experiment(s, id);
+      draft = saved ? R.validate(id, saved) : C.basic(id);
+      showHint(saved ? "正在编辑已保存的程序。关闭会放弃本次改动。" : examples[0].hint + " 点上方方案试跑。");
+      if (!saved && old.length) {
+        try {
+          draft = C.fromLadder(id, old);
+          showHint("已将旧梯形图读成规则。应用后切换到新程序，保留旧档。");
+        } catch { showHint("旧程序超出规则编辑器限制，已打开基础草稿。关闭可继续使用原程序。"); }
+      }
+      selected = s.controllers[id].mode === "rules" ? s.controllers[id].state : draft.initial;
+      undo = [];
+      $("pcTitle").textContent = P.recipes[id].name + " · 状态与规则";
+      $("pcTemplates").innerHTML = examples.map(({ name }, i) =>
+        `<button data-edit="example" data-n="${i}">${name}</button>`).join("") +
+        (["drill","feeder"].includes(id) && s.trace.path ? button("quiet", "测阵时暂停") : "");
+      $("pcGate").textContent = C.gates[id];
+      render();
+      dialog.showModal();
+      dialog.scrollTop = 0;
+    }
+
+    // A nested boolean expression keeps its exact grouping. Arithmetic and
+    // uncommon subtrees stay editable via the row's text field.
+    function condition(node, path = "") {
+      const { op, a, b } = node;
+      if (logical(node)) {
+        const parts = condition(a, path + "a") +
+          `<span data-path="${path}">${select("join", "连接条件", { "&&": "且", "||": "或" }, op)}</span>` +
+          condition(b, path + "b");
+        return path ? `<span class="pc-group">${parts}</span>` : parts;
+      }
+      const choices = { always: "始终", never: "永不", ...labels };
+      if (!getState().trace.path && !R.format(node).includes("measuring")) delete choices.measuring;
+      let key, detail = "";
+      if (op === "literal") key = node.value ? "always" : "never";
+      else if (op === "signal" || (op === "!" && a.op === "signal")) {
+        key = (a || node).name;
+        detail = select("flag", "是否成立", { yes: "是", no: "否" }, a ? "no" : "yes");
+      } else if (Object.hasOwn(operators, op) && a.op === "signal" && ["literal","signal"].includes(b.op)) {
+        key = a.name;
+        detail = select("operator", "比较方式", operators, op);
+        const compare = select("operand", "比较对象", { value: "数值", ...spec.numbers }, b.name || "value");
+        detail += b.op === "literal" ?
+          `<input type="number" step="any" aria-label="比较数值" data-field="number" value="${b.value}">${compare}` : compare;
+      }
+      const content = key ? select("signal", "条件信号", choices, key) + detail :
+        `<button data-edit="text" title="编辑表达式">${escape(R.format(node, labels))}</button>`;
+      return `<span class="pc-atom" data-path="${path}">${content}${path ? button("remove", "×", false, "删除条件") : ""}</span>`;
+    }
+
+    function rowHtml(row, kind, i, count) {
+      const transition = kind === "transitions";
+      const targets = Object.fromEntries(draft.states.filter(st => st.id !== selected).map(st => [st.id, st.name]));
+      const result = transition ? "转到 " + select("to", "切换到", targets, row.to) :
+        "就 " + select("action", "执行动作", spec.actions, row.action);
+      const text = R.format(row.when, labels);
+      const details = textRow === row ?
+        `<div class="pc-expression">
+          <input data-field="expression" aria-label="文本条件" maxlength="1024" spellcheck="false" value="${escape(text)}">
+          <small>例如　木材 &lt; 6 或 (外出中 且 电量 &lt; 返程耗电 + 20)　·　支持 + - * 和括号</small>
+          <small>${Object.values(labels).filter(n => getState().trace.path || n !== labels.measuring).join("　")}</small>
+        </div>` :
+        `<div class="pc-if">当 ${condition(row.when)} ${button("and", "＋ 且")}${button("or", "＋ 或")}</div>`;
+      return `<section data-kind="${kind}" data-i="${i}" class="pc-row">
+        <div class="pc-rowhead"><b>${transition ? "转换" : "规则"} ${i+1}</b><span class="pc-match"></span>
+          ${button("text", textRow === row ? "返回规则" : "文本")}
+          ${button("up", "↑", !i, "提高优先级") + button("down", "↓", i === count - 1, "降低优先级") + button("delete", "删除")}
+        </div>${details}<div class="pc-then">↳ ${result}</div></section>`;
+    }
+
+    function render(text = null) {
+      textRow = text;
+      invalid = editing = null;
+      const state = active();
+      const tabs = draft.states.map(st =>
+        `<button data-edit="state" data-state="${st.id}" aria-pressed="${st.id === selected}">${st.id === draft.initial ? "起 · " : ""}${escape(st.name)}</button>`);
+      const rows = (kind, title, action) => {
+        const items = state[kind];
+        return `<div class="pc-list"><b>${title}</b>
+            ${button(action, "＋ " + (kind === "rules" ? "规则" : "转换"), items.length >= 12 || (kind === "transitions" && draft.states.length === 1))}</div>` +
+          (items.map((row,i) => rowHtml(row, kind, i, items.length)).join("") ||
+           `<small>${kind === "rules" ? "没有运行规则，设备待机。" : draft.states.length === 1 ? "新建第二个状态，就可以设置切换条件。" : "没有转换条件，进入后将保持这个状态。"}</small>`);
+      };
+      const linked = draft.states.some(st => st.transitions.some(t => t.to === selected));
+      const missing = !linked && selected !== draft.initial;
+      editor.innerHTML = `<div class="pc-tools pc-tabs">${tabs.join("")}${button("new", "＋ 状态", tabs.length >= 8)}</div>
+        <div class="pc-tools pc-name"><label>状态名 <input aria-label="状态名" data-field="name" maxlength="16" value="${escape(state.name)}"></label>
+          ${button("initial", "设为启动", selected === draft.initial)}
+          ${button("drop", "删除状态", tabs.length === 1 || linked, linked ? "先删除指向此状态的转换" : "删除状态")}
+        </div>
+        ${missing ? '<div class="pc-missing">还没有转换能进入这个状态。' +
+          button("connect", "从启动状态转入") + '</div>' : ""}
+        ${rows("transitions", "先判断是否切换", "transition")}
+        ${rows("rules", "按优先级执行", "rule")}`;
+      update();
+    }
+    function report(after) {
+      const s = getState();
+      const list = { energy: "余电", wood: "余木", burned: "烧木", timber: "采木", stone: "采石", ore: "采铁矿", iron: "出锭" };
+      list.firstBatch = { generator:"首次发电", logger:"首批木材", drill:"首批矿物", feeder:"首锭铁" }[id];
+      if (s.trace.active) list.samples = "有效读数";
+      const display = (key, v) => key !== "firstBatch" ? v : v === null ? "未产出" : v + " 秒";
+      const priority = s.trace.active ? ["samples", "iron"] :
+        ({ generator: ["energy","burned"], logger: ["firstBatch","timber"], drill: ["ore","stone"], feeder:["iron","wood"] })[id];
+      const keys = [...new Set([...priority, ...Object.keys(list)])];
+      const deltas = keys.filter(k => baseline[k] !== after[k]);
+      $("pcDiff").textContent = !deltas.length ? "60 秒内产出相同。试试改变条件，观察试跑的状态变化。" :
+        "试跑 60 秒　" + deltas.slice(0,2).map(k => list[k] + " " + display(k,baseline[k]) + " → " + display(k,after[k])).join("　");
+      const table = keys.map(key => {
+        const a = baseline[key], b = after[key];
+        return `<div class="${a !== b ? "changed" : ""}"><span>${list[key]}</span><b>${display(key,a)}</b><b>${display(key,b)}</b></div>`;
+      }).join("");
+      $("pcReport").innerHTML = '<div><span>指标</span><span>' + C.modeName(s.controllers[id].mode) + '</span><span>草稿</span></div>' + table;
+      const verdict = x => x.shutdown ? x.elapsed + " 秒停机" : x.first && !s.trace.first ? "成功引气" : "持续供电";
+      $("pcVerdict").textContent = "当前 " + verdict(baseline) + "　草稿 " + verdict(after);
+      $("pcTimeline").innerHTML = "<b>草稿状态变化</b>" + after.timeline.map(t =>
+        `<div><time>${t.time}s</time>${escape(t.name)}</div>`).join("");
+    }
+
+    function update(error = "") {
+      const s = getState(), ctrl = s.controllers[id], inputs = S.inputs(s, id);
+      $("pcCurrent").textContent = "当前 · " + (ctrl.mode === "rules" ? C.current(s,id).name : C.modeName(ctrl.mode));
+      $("pcSignals").textContent = Object.entries(inputs)
+        .filter(([key]) => key !== "measuring" || s.trace.path)
+        .map(([key, v]) => typeof v === "boolean" ? (v ? labels[key] : "") : labels[key] + " " + Number(v.toFixed(2)))
+        .filter(Boolean).join("　");
+      $("pcUndo").disabled = !undo.length;
+      $("pcStart").textContent = "从「" + nameOf(draft.initial) + "」启动";
+      $("pcDiff").classList.toggle("pc-error", !!error);
+      editor.querySelector(".pc-problem")?.remove();
+      if (error && invalid) {
+        const message = document.createElement("div");
+        message.className = "pc-problem";
+        message.textContent = error;
+        invalid.closest(".pc-row,.pc-name").append(message);
+      }
+      $("pcApply").disabled = !!error;
+      if (error) {
+        $("pcDiff").textContent = error;
+        $("pcReport").textContent = "修正条件后自动试跑。";
+        for (const el of editor.querySelectorAll(".pc-row")) {
+          el.classList.remove("connected");
+          el.querySelector(".pc-match").textContent = "";
+        }
+        for (const key of ["pcTimeline","pcVerdict","pcDecision"]) $(key).textContent = "";
+        return;
+      }
+      const { evaluate } = R.evaluator(inputs);
+      const matched = new Set();
+      for (const el of editor.querySelectorAll(".pc-row")) {
+        const { kind, i } = el.dataset;
+        const pass = evaluate(active()[kind][i].when);
+        const skipped = kind === "rules" && matched.has("transitions");
+        const hit = pass && !skipped && !matched.has(kind);
+        el.querySelector(".pc-match").textContent = skipped ? "先切换，跳过此行" : !pass ? "不满足" : hit ? "首条满足" : "优先级靠后";
+        el.classList.toggle("connected", hit);
+        if (hit) matched.add(kind);
+      }
+      const result = R.scan(draft, draft.initial, inputs);
+      const target = draft.states.find(st => st.id === result.state);
+      $("pcDecision").textContent = "按当前信号启动 → " + target.name + " · " + C.describe(id, target, result.hit);
+      report(C.experiment(s, id, draft));
+    }
+
+    function remember() {
+      if (undo.length >= 50) undo.shift();
+      undo.push({ draft: structuredClone(draft), selected });
+    }
+    function change(fn, hint) {
+      remember();
+      try {
+        fn();
+        R.validate(id, draft);
+      } catch (error) {
+        ({ draft, selected } = undo.pop());
+        hint = error.message;
+      }
+      showHint(hint || "草稿已更新。关闭放弃修改，应用后从启动状态运行。");
+      render();
+    }
+    function rowOf(el) {
+      const data = el.closest(".pc-row")?.dataset;
+      if (data) return active()[data.kind][data.i];
+    }
+
+    // Keep the caret and partial numeric input intact during live comparisons.
+    // An unfinished edit blocks application and can always be undone.
+    editor.addEventListener("input", event => {
+      const el = event.target, field = el.dataset.field;
+      if (el.tagName !== "INPUT" || !field || (invalid && invalid !== el)) return;
+      if (editing !== el) { remember(); editing = el; }
+      try {
+        if (field === "name") active().name = el.value;
+        else if (field === "expression") rowOf(el).when = R.parse(id, el.value);
+        else {
+          const n = el.valueAsNumber;
+          if (!Number.isFinite(n)) throw Error("请填入比较数值");
+          leaf(rowOf(el).when, el.closest("[data-path]").dataset.path).b = literal(n);
+        }
+        R.validate(id, draft);
+        invalid = null;
+        el.removeAttribute("aria-invalid");
+        if (field === "name") editor.querySelector('[aria-pressed="true"]').textContent =
+          (selected === draft.initial ? "起 · " : "") + active().name;
+        update();
+      } catch (error) {
+        invalid = el;
+        el.setAttribute("aria-invalid", "true");
+        update(error.message);
+      }
+      for (const other of editor.querySelectorAll("input,select")) other.disabled = !!invalid && other !== el;
+    });
+
+    editor.addEventListener("change", event => {
+      const el = event.target, field = el.dataset.field, value = el.value;
+      if (el.tagName !== "SELECT" || !field || invalid) return;
+      const row = rowOf(el);
+      change(() => {
+        if (field === "action" || field === "to") { row[field] = value; return; }
+        const path = el.closest("[data-path]").dataset.path;
+        const node = leaf(row.when, path);
+        if (field === "join" || field === "operator") node.op = value;
+        if (field === "operand") node.b = value === "value" ? literal(0) : signal(value);
+        if (field === "flag") {
+          const flag = node.a || node;
+          replace(row, path, value === "yes" ? flag : { op: "!", a: flag });
+        }
+        if (field === "signal") {
+          let next;
+          if (value === "always" || value === "never") next = literal(value === "always");
+          else if (Object.hasOwn(spec.flags, value)) next = signal(value);
+          else next = { op: node.b ? node.op : ">=", a: signal(value), b: node.b || literal(1) };
+          replace(row, path, next);
+        }
+      });
+    });
+
+    dialog.addEventListener("click", event => {
+      const el = event.target.closest("[data-edit]");
+      if (!el || el.disabled) return;
+      const action = el.dataset.edit;
+      if (action === "undo" && undo.length) {
+        ({ draft, selected } = undo.pop());
+        showHint("已撤销上一步。");
+        return render();
+      }
+      if (invalid) return invalid.focus();
+      if (action === "apply" || action === "preset") {
+        if (commit(id, action === "apply" ? draft : null)) dialog.close();
+        return;
+      }
+      if (action === "state") { selected = el.dataset.state; return render(); }
+      const row = rowOf(el), state = active();
+      if (action === "text") {
+        render(textRow === row ? null : row);
+        editor.querySelector('[data-field="expression"]')?.focus();
+        return;
+      }
+      if (action === "example" || action === "basic") {
+        const example = examples[el.dataset.n];
+        return change(() => {
+          draft = example ? example.make() : C.basic(id);
+          selected = draft.initial;
+        }, example?.hint || "已恢复设备的基础需求条件。");
+      }
+      if (action === "quiet") return change(() => { draft = C.addQuiet(draft); },
+        "已在每个状态的首行加入测阵待机。测量结束后自动恢复。");
+      change(() => {
+        if (action === "new") {
+          let n = 1;
+          while (draft.states.some(st => st.id === "s" + n || st.name === "状态 " + n)) n++;
+          selected = "s" + n;
+          draft.states.push({ id: selected, name: "状态 " + n, transitions: [], rules: [] });
+        }
+        if (action === "initial") draft.initial = selected;
+        if (action === "drop") {
+          draft.states = draft.states.filter(st => st !== state);
+          if (selected === draft.initial) draft.initial = draft.states[0].id;
+          selected = draft.initial;
+        }
+        if (action === "connect") {
+          selected = draft.initial;
+          active().transitions.push({ when: R.parse(id, C.demandText[id]), to: state.id });
+        }
+        if (action === "transition") state.transitions.push({ when: R.parse(id, C.demandText[id]),
+          to: draft.states.find(st => st !== state).id });
+        if (action === "rule") state.rules.push({ when: literal(true), action: Object.keys(spec.actions)[0] });
+        if (!row) return;
+        const { kind, i } = el.closest(".pc-row").dataset;
+        const rows = state[kind], pos = Number(i);
+        if (action === "delete") rows.splice(pos, 1);
+        if (action === "up" || action === "down") {
+          rows.splice(pos, 1);
+          rows.splice(pos + (action === "up" ? -1 : 1), 0, row);
+        }
+        if (action === "and" || action === "or") {
+          row.when = { op: action === "and" ? "&&" : "||", a: row.when, b: R.parse(id, "energy >= 25") };
+        }
+        if (action === "remove") {
+          const path = el.closest("[data-path]").dataset.path;
+          const parent = path.slice(0,-1);
+          replace(row, parent, leaf(row.when, parent)[path.at(-1) === "a" ? "b" : "a"]);
+        }
+      });
+      if (action === "new") editor.querySelector('[data-field="name"]').select();
+    });
+    return { open };
+  }
+  global.SilidoxProductionEditor = Object.freeze({ create });
+})(globalThis);

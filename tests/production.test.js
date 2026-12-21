@@ -1,6 +1,7 @@
 const assert = require("node:assert/strict");
 const { test } = require("bun:test");
 require("../src/data.js");
+require("../src/production-rules.js");
 require("../src/production.js");
 const { PRODUCTION: P, STEP_MS } = globalThis.SilidoxData;
 const S = globalThis.SilidoxProduction;

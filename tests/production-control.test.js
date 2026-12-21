@@ -10,7 +10,7 @@ function play() {
     getItem: key => storage.get(key) ?? null,
     setItem: (key, value) => storage.set(key, value),
   } });
-  for (const name of ["data", "ladder-editor", "production", "production-control"]) {
+  for (const name of ["data", "ladder-editor", "production-rules", "production", "production-control"]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "../src/" + name + ".js"), "utf8"), ctx);
   }
   const { SilidoxProduction: S, SilidoxLadder: L, SilidoxControl: C, SilidoxData: { PRODUCTION: P } } = ctx;
@@ -187,4 +187,55 @@ test("manual shutdown of both noisy devices works, but a hot kiln still spoils a
   assert(S.command(w,"inhale"));
   S.advance(w,5000);
   assert(w.trace.first);
+});
+
+test("old ladder drafts open as typed rules without writing to the old slot", () => {
+  const { S, L, C, w, storage, key, install } = play();
+  for (const id of S.machines) {
+    for (const [, , spec] of C.recipes[id]) {
+      const rows = C.makeProgram(spec);
+      install(id, rows);
+      const old = storage.get(key);
+      const program = C.fromLadder(id,L.exportPrograms()[id]);
+      assert.equal(storage.get(key),old);
+      for (const [energy, wood, ore] of [[18,1,0],[38,8,21],[51,15,6],[71,60,52]]) {
+        Object.assign(w.r,{energy,wood,ore});
+        const previous = L.evaluateProgram(id,S.signals(w,id)).outputs;
+        const copy = S.normalizeState(S.packState(w));
+        assert(S.command(copy,"install",{id,program}));
+        S.advance(copy,1000,L.evaluateProgram);
+        const ctrl = copy.controllers[id];
+        assert.equal(ctrl.on,previous.includes("Q0"));
+        assert.equal(ctrl.prefer,ctrl.on && previous.includes("Q1"));
+      }
+      assert.equal(storage.get(key),old);
+    }
+  }
+});
+
+test("new quiet rules outrank production on both machines and release the line after the first breath", () => {
+  const { S, C, w } = play();
+  assert(S.command(w,"build","probe"));
+  w.path = w.trace.path;
+  for (const id of S.machines) {
+    let program = C.basic(id);
+    if (id === "drill" || id === "feeder") {
+      program = C.addQuiet(program);
+      assert.deepEqual(C.addQuiet(program),program);
+    }
+    assert(S.command(w,"install",{ id, program }));
+  }
+  assert(S.command(w,"observe"));
+  S.advance(w,1000);
+  assert(!w.controllers.drill.on && !w.controllers.feeder.on);
+  assert.equal(w.controllers.drill.hit,0);
+  const saved = S.normalizeState(S.packState(w));
+  S.advance(saved,15000);
+  assert.equal(saved.trace.samples,3);
+  assert(saved.controllers.drill.on && saved.controllers.feeder.on);
+  assert(S.command(saved,"link"));
+  assert(S.command(saved,"inhale"));
+  S.advance(saved,12000);
+  assert(saved.trace.first && !saved.shutdown);
+  assert(saved.controllers.drill.on && saved.controllers.feeder.on);
 });

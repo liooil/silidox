@@ -3,6 +3,7 @@
 (function production(global) {
   const { STEP_MS, PRODUCTION: P, OPENING_ORIGINS } = global.SilidoxData;
   const { tools, recipes, capacity, travel, trace } = P;
+  const Rules = global.SilidoxRules;
   const machines = ["generator", "logger", "drill", "feeder"];
   const preferences = {
     threshold: [20, 40, 65],
@@ -20,7 +21,7 @@
   const fast = (s, id) => s.built.gears && s.fast[id];
   const threshold = s => s.settings.threshold;
   const baseStats = () => ({ wood: 0, burned: 0, stone: 0, ore: 0, iron: 0 });
-  const controller = () => ({ mode: "auto", resume: "auto", outputs: 0, cost: 0, on: false, prefer: false });
+  const controller = () => ({ mode: "auto", resume: "auto", state: "", hit: null, outputs: 0, cost: 0, on: false, prefer: false });
 
   function createState() {
     return {
@@ -31,6 +32,7 @@
       shutdown: false, restarts: 0, cooldown: 0,
       level: 0, built: {}, settings: { threshold: 40, stock: 36, priority: "mixed", reserve: 6 },
       fast: { logger: false, drill: false },
+      programs: {},
       controllers: Object.fromEntries(machines.map(id => [id, controller()])),
       sites: {}, position: 0,
       path: "", seams: [], damage: {}, manual: null, logger: null, drill: null,
@@ -435,11 +437,23 @@
       s.settings[value.key] = value.option;
       return true;
     }
+    if (action === "install") {
+      const id = value?.id;
+      if (!machines.includes(id) || !s.built[id]) return false;
+      let program;
+      try { program = Rules.validate(id, value.program); }
+      catch { return false; }
+      s.programs[id] = program;
+      s.controllers[id].state = program.initial;
+      return command(s, "mode", { id, mode: "rules" });
+    }
     if (action === "mode") {
       if (!value || !machines.includes(value.id) || !s.built[value.id] ||
-          !["off", "auto", "ladder"].includes(value.mode)) return false;
+          !(["off", "auto", "ladder"].includes(value.mode) || (value.mode === "rules" && s.programs[value.id]))) return false;
       const ctrl = s.controllers[value.id];
       ctrl.mode = value.mode;
+      ctrl.hit = null;
+      if (ctrl.mode === "rules" && !ctrl.state) ctrl.state = s.programs[value.id].initial;
       if (ctrl.mode !== "off") ctrl.resume = ctrl.mode;
       ctrl.prefer = false;
       ctrl.on = false;
@@ -502,11 +516,28 @@
     return { ...common, I0: requests[id] };
   }
 
+  function inputs(s, id) {
+    const common = signals(s, id);
+    const values = {
+      ...s.r, reserve: s.settings.reserve, returnCost: travelTime(s) * travel.watts / 1000,
+      away: common.I3, measuring: common.I6, mining: common.I10,
+    };
+    if (id === "generator") values.threshold = s.settings.threshold;
+    if (id === "logger") values.stock = s.settings.stock;
+    if (id === "feeder") values.heat = s.heat / 1000;
+    if (id === "drill") values.depth = s.drill?.path.length || 0;
+    return values;
+  }
+
   function scan(s, evaluate) {
     for (const id of machines) {
       if (!s.built[id]) continue;
       const ctrl = s.controllers[id];
-      if (ctrl.mode === "ladder") {
+      if (ctrl.mode === "rules") {
+        if (s.clock.elapsedMs % 1000 !== 0) continue;
+        const { state, hit, on, prefer, cost } = Rules.scan(s.programs[id], ctrl.state, inputs(s, id));
+        Object.assign(ctrl, { state, hit, on, prefer, cost });
+      } else if (ctrl.mode === "ladder") {
         if (s.clock.elapsedMs % 1000 !== 0) continue;
         const result = evaluate?.(id, signals(s, id));
         ctrl.on = !!result?.ok && !!result.outputs?.includes("Q0");
@@ -539,7 +570,7 @@
 
   function running(s, id) {
     const ctrl = s.controllers[id];
-    if (!s.built[id] || ctrl.mode === "off" || (ctrl.mode === "ladder" && !ctrl.on)) return false;
+    if (!s.built[id] || ctrl.mode === "off" || (ctrl.mode !== "auto" && !ctrl.on)) return false;
     if (id === "drill") return s.r.energy >= 15 && !!s.drill && fitsBatch(s, vein(s.drill.path));
     return id === "logger" && !!s.logger && s.r.wood < capacity.wood;
   }
@@ -580,7 +611,8 @@
     }
     scan(s, evaluate);
     const c = s.controllers;
-    if (c.generator.on) burn(s, true);
+    // Ignition is a pulse. A held request must not consume four logs per scan.
+    if (c.generator.on && (c.generator.mode !== "rules" || s.clock.elapsedMs % 1000 === 0)) burn(s, true);
     if (c.logger.on && !s.logger) startHarvest(s, nextSite(s, true)?.pos, true);
     // Let the furnace or the player empty a full bin. A cancelled priority
     // may switch seams instead of waiting for space in the previous bin.
@@ -655,7 +687,7 @@
     if (!s.trace.path) return "下到地下 " + trace.depth + " 层。采掘机在岩壁后探到了一个空腔。";
     if (!s.built.probe) return "在装配台做一根刻纹探针。用自己的钢线，读懂石壁上的引气诀。";
     if (s.path !== s.trace.path) return "带着探针回到第 " + trace.depth + " 层的残阵。点残阵旁的「前往」可沿原路抵达。";
-    if (s.trace.samples < trace.pulses.length) return "启动测量。给采掘机和上料器加上「测量时暂停」，木气化炉继续供电。";
+    if (s.trace.samples < trace.pulses.length) return "启动测量。给采掘机和上料器加上「测阵时暂停」，木气化炉继续供电。";
     return s.trace.linked ? "灵触已接入。按石壁上的口诀，试着引气入体。" : "没有输入时仍有输出。照着引气诀，把阵石和探针接入自己的感知线。";
   }
 
@@ -689,16 +721,32 @@
       if (spec.level ? s.level >= spec.level : raw.built?.[id]) s.built[id] = true;
     }
     for (const id of machines) {
+      if (raw.programs?.[id]) {
+        try { s.programs[id] = Rules.validate(id, raw.programs[id]); }
+        catch { /* Ignore only the damaged program, retaining production progress. */ }
+      }
       if (!s.built[id]) continue;
       const ctrl = raw.controllers?.[id];
       if (!ctrl) continue;
       const c = s.controllers[id];
-      c.mode = ["ladder", "off", "auto"].includes(ctrl.mode) ? ctrl.mode : "auto";
-      c.resume = c.mode === "off" ? (ctrl.resume === "ladder" ? "ladder" : "auto") : c.mode;
+      const program = s.programs[id];
+      const validMode = mode => mode === "ladder" || (mode === "rules" && program) ? mode : "auto";
+      c.mode = ctrl.mode === "off" ? "off" : validMode(ctrl.mode);
+      c.resume = c.mode === "off" ? validMode(ctrl.resume) : c.mode;
       c.outputs = count(ctrl.outputs);
       c.on = c.mode !== "off" && !!ctrl.on;
       c.prefer = c.mode === "ladder" && (id === "logger" || id === "drill") && !!ctrl.prefer;
-      c.cost = c.mode === "ladder" ? count(ctrl.cost, 1000) : 0;
+      c.cost = c.mode === "ladder" || c.mode === "rules" ? count(ctrl.cost, 1000) : 0;
+      if (program) {
+        const state = program.states.find(item => item.id === ctrl.state);
+        c.state = state?.id || program.initial;
+        if (c.mode === "rules") {
+          const hit = Number.isInteger(ctrl.hit) && state?.rules[ctrl.hit];
+          c.hit = hit ? ctrl.hit : ctrl.hit === -1 ? -1 : null;
+          c.on = !!hit && hit.action !== "stop";
+          c.prefer = hit?.action === "oreFirst" || hit?.action === "express";
+        }
+      }
     }
     if (s.built.gears) for (const id of Object.keys(s.fast)) s.fast[id] = !!raw.fast?.[id];
     for (const key of Object.keys(s.stats)) {
@@ -793,6 +841,6 @@
   global.SilidoxProduction = Object.freeze({
     createState, packState, normalizeState, advance, command, canBuild, affordable, canSmelt,
     tool, vein, travelTime, site, nextSite, impactTime, remaining, bestVein, drillTarget,
-    objective, interference, signals, running, load, machines, preferences, fitsBatch,
+    objective, interference, signals, inputs, running, load, machines, preferences, fitsBatch,
   });
 })(globalThis);
