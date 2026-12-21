@@ -55,6 +55,7 @@
     branchRespawnMs: 60000,
     treeRespawnMs: 300000,
     initialTreeGrowthMs: 180000,
+    initialTreeGrowthStepMs: 60000,
     woodPerBranch: 4,
     woodPerTree: 4,
     manualBurnWood: 1,
@@ -84,6 +85,8 @@
         : distance + Math.abs(position - TRACK.branches[index - 1]),
     0,
   );
+  const initialSweepEnergy = branchSweepDistance * SURVIVAL_RULES.moveEnergy +
+    TRACK.branches.length * SURVIVAL_RULES.pickupEnergy;
   const FOREST_MODEL = Object.freeze({
     branchSites: TRACK.branches.length,
     branchWoodPerCycle: TRACK.branches.length * FOREST_RULES.woodPerBranch,
@@ -102,15 +105,8 @@
         FOREST_RULES.branchRespawnMs) /
       ((FOREST_RULES.generatorEnergyPerSecond * 60) /
         FOREST_RULES.energyPerWood),
-    initialSweepEnergy:
-      3 * SURVIVAL_RULES.manualHeartbeatEnergy +
-      branchSweepDistance * SURVIVAL_RULES.moveEnergy +
-      TRACK.branches.length * SURVIVAL_RULES.pickupEnergy,
-    initialEnergyAfterSweep:
-      STARTING_RESOURCES.energy -
-      (3 * SURVIVAL_RULES.manualHeartbeatEnergy +
-        branchSweepDistance * SURVIVAL_RULES.moveEnergy +
-        TRACK.branches.length * SURVIVAL_RULES.pickupEnergy),
+    initialSweepEnergy,
+    initialEnergyAfterSweep: STARTING_RESOURCES.energy - initialSweepEnergy,
   });
 
   const MINING_RULES = {

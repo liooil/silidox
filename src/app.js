@@ -12,18 +12,43 @@
   const Ladder = global.SilidoxLadder;
   const AutomationPlan = global.SilidoxAutomationPlan;
   const Opening = global.SilidoxOpening;
+  const trial = new URLSearchParams(global.location.search).has("forest");
+  const saveKey = trial ? "silidox.forest.save.v1" : SAVE_STORAGE_KEY;
+  const ladderKey = trial ? "silidox.forest.ladder.v1" : LADDER_STORAGE_KEY;
+  document.getElementById("grovePreview").hidden = trial;
+  document.getElementById("groveReturn").hidden = !trial;
+  document.getElementById("groveReset").hidden = !trial;
+  document.getElementById("groveReset").addEventListener("click", restartState);
+  if (trial) document.title = "听山 · 独立试玩";
 
   let state = loadState();
   let saveAccumulator = 0;
   let ui;
   let opening;
+  const rainDialog = document.getElementById("rainDialog");
+  let rainView;
+  rainDialog.addEventListener("close", () => {
+    if (rainDialog.open) return;
+    rainView?.dispose();
+    rainView = null;
+  });
 
   ui = global.SilidoxUI.create({
     onPrimaryAction() {
       act(state.shutdown ? "emergencyPulse" : "heartbeat");
     },
     onAction(action, payload) {
-      act(action, payload);
+      return act(action, payload);
+    },
+    onRain() {
+      if (!state.inner?.rain || state.shutdown || state.clock.paused) return;
+      rainView?.dispose();
+      rainDialog.showModal();
+      rainView = global.SilidoxRainView.create(rainDialog, {
+        rain: state.inner.rain,
+        send: (input) => act("rain", input),
+        exit: () => rainDialog.close(),
+      });
     },
     onProgramSelect(programId) {
       Ladder.selectProgram(programId);
@@ -40,6 +65,7 @@
   });
 
   Ladder.init(ui.ladderElements, {
+    storageKey: ladderKey,
     programId: "body.heart",
     getSignals: (programId) => signalsForProgram(programId),
     onChange() {
@@ -52,12 +78,18 @@
     cinematicLayout: true,
     getState: () => state,
     onStart({ restorePause }) {
+      document.querySelector(".game-shell").inert = true;
       state.origin.pausedBeforeOpening = Boolean(restorePause);
       state.clock.paused = true;
       saveState();
       render();
     },
     onComplete({ restorePause }) {
+      const shell = document.querySelector(".game-shell");
+      shell.inert = false;
+      if (!global.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        shell.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 780, easing: "ease-out" });
+      }
       const pausedBeforeOpening =
         state.origin.pausedBeforeOpening == null
           ? Boolean(restorePause)
@@ -71,17 +103,24 @@
 
   saveState();
   render();
+  if (state.unlocks.environment) ui.selectWorkspace("environment");
   maybeStartOpening();
   global.setInterval(runStep, STEP_MS);
   global.addEventListener("beforeunload", saveState);
 
   function runStep() {
+    // Deliberation and score playback are turn-based. Do not persist a pause
+    // flag or charge the player for reading, even if they reload mid-chapter.
+    if (rainDialog.open || opening?.active) return;
     const previousSamples = state.prologue.samples;
+    const previousCasts = state.inner?.rain?.casts;
+    const previousTrial = state.grove.test;
     Simulation.advance(state, STEP_MS, (programId, signals) =>
       Ladder.evaluateProgram(programId, signals),
     );
     saveAccumulator += STEP_MS;
-    if (saveAccumulator >= 1000 || state.prologue.samples !== previousSamples) {
+    if (saveAccumulator >= 1000 || state.prologue.samples !== previousSamples ||
+        state.inner?.rain?.casts !== previousCasts || state.grove.test !== previousTrial) {
       saveAccumulator = 0;
       saveState();
     }
@@ -90,9 +129,10 @@
 
   function act(action, payload = null) {
     const changed = Simulation.performAction(state, action, payload);
-    if (!changed) return;
+    if (!changed) return false;
     saveState();
     render();
+    return true;
   }
 
   function render() {
@@ -125,8 +165,8 @@
   }
 
   function loadState() {
-    const legacyArchive = readLegacyArchive();
-    const raw = localStorage.getItem(SAVE_STORAGE_KEY);
+    const legacyArchive = trial ? null : readLegacyArchive();
+    const raw = localStorage.getItem(saveKey);
     if (!raw) return Simulation.createState(legacyArchive);
 
     try {
@@ -154,11 +194,12 @@
 
   function saveState() {
     state.clock.savedAt = Date.now();
-    localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(state));
+    localStorage.setItem(saveKey, JSON.stringify(state));
   }
 
   function restartState() {
-    if (!global.confirm("保留设备程序和旧纪元档案，重新开始当前机体进度？")) return;
+    if (!global.confirm(trial ? "重新开始听山试玩？只重置试玩的机体和鼓谱，保留试玩梯形图。"
+      : "保留设备程序和旧纪元档案，重新开始当前机体进度？")) return;
     state = Simulation.createState(state.legacyArchive);
     saveState();
     ui.selectWorkspace("body");
@@ -169,17 +210,22 @@
   function clearNewSave() {
     if (
       !global.confirm(
-        "清除新版生存进度和设备程序？旧版 silidox.meta.v1 与 silidox.ladder.v2 不会删除。",
+        trial ? "清除听山试玩进度和试玩设备程序？正篇不受影响。" :
+          "清除新版生存进度和设备程序？旧版 silidox.meta.v1 与 silidox.ladder.v2 不会删除。",
       )
     ) {
       return;
     }
-    localStorage.removeItem(SAVE_STORAGE_KEY);
-    localStorage.removeItem(LADDER_STORAGE_KEY);
+    localStorage.removeItem(saveKey);
+    localStorage.removeItem(ladderKey);
     global.location.reload();
   }
 
   function maybeStartOpening() {
+    if (trial) {
+      if (!state.origin.openingViewed) act("completeOpening");
+      return;
+    }
     opening?.showIfNeeded();
   }
 

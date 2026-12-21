@@ -20,6 +20,7 @@ const LAD_DIMENSIONS = {
 let nextRungId = 1;
 let ladderEls = null;
 let editorOptions = {};
+let storageKey = LADDER_STORAGE_KEY;
 let programStore = null;
 let currentProgramId = "body.heart";
 let ladder = [];
@@ -31,6 +32,7 @@ let activeDraggedContact = null;
 function initLadderEditor(elements, options = {}) {
   ladderEls = elements;
   editorOptions = options;
+  storageKey = options.storageKey || LADDER_STORAGE_KEY;
   programStore = loadProgramStore();
   currentProgramId = CONTROL_CONTEXTS[options.programId]
     ? options.programId
@@ -93,10 +95,10 @@ function createDefaultProgramStore() {
 }
 
 function loadProgramStore() {
-  const stored = localStorage.getItem(LADDER_STORAGE_KEY);
-  const legacy = localStorage.getItem(LEGACY_LADDER_STORAGE_KEY);
+  const stored = localStorage.getItem(storageKey);
+  const legacy = storageKey === LADDER_STORAGE_KEY ? localStorage.getItem(LEGACY_LADDER_STORAGE_KEY) : null;
   const store = createProgramStoreFromRaw(stored, legacy);
-  if (!stored) localStorage.setItem(LADDER_STORAGE_KEY, JSON.stringify(store));
+  if (!stored) localStorage.setItem(storageKey, JSON.stringify(store));
   return store;
 }
 
@@ -150,7 +152,7 @@ function normalizeLadder(value, programId = currentProgramId) {
 
 function saveLadder() {
   programStore.programs[currentProgramId] = ladder;
-  localStorage.setItem(LADDER_STORAGE_KEY, JSON.stringify(programStore));
+  localStorage.setItem(storageKey, JSON.stringify(programStore));
 }
 
 function firstSelectable(program) {

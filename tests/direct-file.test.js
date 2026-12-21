@@ -10,21 +10,56 @@ const pages = [
     file: "index.html",
     scripts: [
       "./src/data.js",
+      "./src/grove.js",
       "./src/renderer/kerr/grid-background.js",
+      "./src/renderer/kerr/voyage.js",
       "./src/renderer/kerr/kerr-lens.js",
       "./src/renderer/kerr/ring-direct.js",
       "./src/renderer/kerr/energy-flow.js",
       "./src/renderer/kerr/post-process.js",
       "./src/renderer/kerr/kerr-scene.js",
+      "./src/kerr-score.js",
       "./src/opening-kerr.js",
       "./src/simulation.js",
       "./src/inner-landscape.js",
+      "./src/rain.js",
+      "./src/rain-scene.js",
+      "./src/rain-view.js",
       "./src/ladder-editor.js",
       "./src/automation-plan.js",
+      "./src/grove-view.js",
       "./src/ui.js",
       "./src/app.js",
     ],
+    styles: ["./styles.css", "./rain.css", "./grove.css"],
+  },
+  {
+    file: "opening.html",
+    scripts: [
+      "./src/data.js",
+      "./src/renderer/kerr/grid-background.js",
+      "./src/renderer/kerr/voyage.js",
+      "./src/renderer/kerr/kerr-lens.js",
+      "./src/renderer/kerr/ring-direct.js",
+      "./src/renderer/kerr/energy-flow.js",
+      "./src/renderer/kerr/post-process.js",
+      "./src/renderer/kerr/kerr-scene.js",
+      "./src/kerr-score.js",
+      "./src/opening-kerr.js",
+      "./src/opening-preview.js",
+    ],
     styles: ["./styles.css"],
+  },
+  {
+    file: "rain.html",
+    scripts: [
+      "./src/data.js",
+      "./src/rain.js",
+      "./src/rain-scene.js",
+      "./src/rain-view.js",
+      "./src/rain-preview.js",
+    ],
+    styles: ["./rain.css"],
   },
   {
     file: "debug/index.html",
@@ -36,11 +71,13 @@ const pages = [
     scripts: [
       "../src/data.js",
       "../src/renderer/kerr/grid-background.js",
+      "../src/renderer/kerr/voyage.js",
       "../src/renderer/kerr/kerr-lens.js",
       "../src/renderer/kerr/ring-direct.js",
       "../src/renderer/kerr/energy-flow.js",
       "../src/renderer/kerr/post-process.js",
       "../src/renderer/kerr/kerr-scene.js",
+      "../src/kerr-score.js",
       "../src/opening-kerr.js",
       "./kerr-opening.js",
     ],
@@ -87,7 +124,20 @@ test("direct-file pages use classic scripts and relative assets", () => {
       );
     }
   }
+});
 
+test("the forest shortcut and fallback link both open the isolated trial", () => {
+  const html = fs.readFileSync(path.join(root, "forest.html"), "utf8");
+  assert.ok(html.includes('content="0;url=./index.html?forest"'));
+  assert.ok(html.includes('href="./index.html?forest"'));
+});
+
+test("local scene artwork ships with the two direct-file pages", () => {
+  for (const asset of ["awakening.png", "forest.png", "wei.svg", "qingxi.png"]) {
+    const css = fs.readFileSync(path.join(root, asset === "qingxi.png" ? "rain.css" : "styles.css"), "utf8");
+    assert.ok(css.includes("./assets/" + asset));
+    assert.ok(fs.statSync(path.join(root, "assets", asset)).size > 0);
+  }
 });
 
 test("kerr debug page exposes local timeline and canvas diagnostics", () => {

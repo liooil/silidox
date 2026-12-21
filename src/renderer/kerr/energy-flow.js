@@ -2,7 +2,9 @@
 (function defineSilidoxKerrEnergyFlow(global) {
   const namespace = (global.SilidoxKerr = global.SilidoxKerr || {});
   namespace.segmentCount = 144;
-  namespace.particleCount = 192;
+  namespace.particleCount = 18432;
+  namespace.sparkStart = 10240;
+  namespace.sparkCount = 2048;
 
   namespace.simulationShader = /* wgsl */ `
 struct SceneUniforms {
@@ -10,6 +12,8 @@ struct SceneUniforms {
   construction: vec4f,
   lens: vec4f,
   camera: vec4f,
+  orbit: vec4f,
+  cue: vec4f,
 }
 
 struct Particle {
@@ -48,9 +52,124 @@ fn projectRing(angle: f32, radius: f32) -> vec2f {
   return vec2f(projected.x, -projected.y) + scene.lens.xy;
 }
 
+${namespace.orbitWGSL}
+fn toScreen(v:vec3f) -> vec2f {
+  let p = viewPoint(v);
+  return projected(p)*vec2f(1.0,-1.0)/p.z;
+}
+
+// Spiral streamlines from the polar funnels to the collector pylons.
+fn flux(u:f32, lane:f32, seed:f32, t:f32) -> vec2f {
+  let side=select(-1.0,1.0,lane>=6.0);
+  let j=lane-6.0*step(6.0,lane);
+  let a=side*(j+1.0)*TAU/24.0;
+  let h=select(1.0,-1.0,j<2.0);
+  let end=toScreen(ringPoint(a,29.1,1.65));
+  let nose=scene.lens.xy+rotate2(vec2f(side*0.09,-h*0.39),scene.camera.y);
+  let e=vec2f(side*0.09+end.x*0.19,select(0.51,-0.87,h>0.0));
+  let crest=vec2f(end.x+side*0.36,select(0.48,-0.83,h>0.0));
+  let path=mix(mix(nose,scene.lens.xy+e*1.55,u),mix(scene.lens.xy+crest*1.24,end,u),u);
+  let v=seed-0.5;
+  let kink=sin(u*10.0-t*2.1+lane)*0.022+0.19*v*v*v;
+  return path+sin(PI*u)*vec2f(side*kink,kink+0.016*cos(17.0*u-t+lane));
+}
+
+// Hash integer identities before conversion. Large sine arguments quantize
+// neighbouring particles into visible clumps on single-precision devices.
+fn randomUnit(i:u32) -> f32 {
+  let state=i*747796405u+2891336453u;
+  let word=((state>>((state>>28u)+4u))^state)*277803737u;
+  return f32((word>>22u)^word)*(1.0/4294967296.0);
+}
+fn filmParticle(index:u32) -> Particle {
+  let a=randomUnit(index);
+  let b=randomUnit(index+20000u);
+  let c=randomUnit(index+40000u);
+  let t=scene.viewport_time.z;
+  let w=scene.viewport_time.w;
+  let aspect=scene.viewport_time.xy*w;
+  var pos=vec2f(0.0);
+  var scale=vec2f(0.0);
+  var intensity=0.0;
+  var angle=0.0;
+  var tint=0.0;
+  var far=0.0;
+  if(index<${namespace.sparkStart}u){
+    // Distant traffic streams have different rates, inclinations and depths.
+    let group=floor(b*16.0);
+    let k=hash11(group+52.0);
+    let d=fract(a + t*(0.016+k*0.031));
+    let z=0.29+2.2*d;
+    let along=(d-0.34)*1.86;
+    let y=(k-0.51)*1.54+0.11*sin(group+along*5.0)+(c-0.5)*0.15;
+    let fly=vec2f(aspect.x*along,y-0.29*along)/z;
+    let side=select(-1.0,1.0,k<0.5);
+    let orbit=side*(0.38+fract(a+t*0.018)*1.37);
+    let site=toScreen(ringPoint(orbit,32.0+(k-0.5)*14.0,(b-0.5)*5.8));
+    let arrive=1.0-scene.cue.w;
+    pos=mix(fly,site,arrive);
+    let size=(0.29+1.4*pow(c,7.0))*max(w,0.0012);
+    scale=vec2f(size*(1.8+5.0*(1.0-arrive)/z),size);
+    angle=mix(-0.19,side*0.25,arrive);
+    intensity=(0.07+pow(c,9.0)*2.4)*(1.0-0.65*arrive)*smoothstep(0.0,0.09,d)
+      *(1.0-smoothstep(0.89,1.0,d));
+    tint=step(0.49,k);
+  }else if(index<${namespace.sparkStart + namespace.sparkCount}u){
+    let side=select(-1.0,1.0,index%2u==1u);
+    let age=fract(c+t*(0.47+0.37*b));
+    let u=scene.construction.y;
+    let phi=side*((1.0-u)*PI+age*0.22);
+    let r=32.0+(b-0.5)*7.0+age*(a-0.52)*8.0;
+    let h=age*(b-0.44)*7.4;
+    let start=ringPoint(phi,r,h);
+    far=select(0.0,1.0,start.z<0.0);
+    pos=toScreen(start);
+    let delta=pos-toScreen(start+vec3f(a-0.5,b-0.4,c-0.5));
+    angle=atan2(delta.y,delta.x);
+    scale=vec2f(0.005+age*0.012,0.003)*0.8;
+    intensity=(1.0-age)*3.1*smoothstep(0.0,0.05,u)*(1.0-smoothstep(0.985,1.0,u));
+    tint=step(0.25,c);
+  }else if(index<16384u){
+    let lane=floor(b*12.0);
+    let u=fract(a+t*(0.42+0.13*c));
+    let p=flux(u,lane,c,t);
+    let q=flux(u+0.006,lane,c,t);
+    let delta=q-p;
+    pos=p;
+    angle=atan2(delta.y,delta.x);
+    scale=vec2f(length(delta)*3.4+0.004,0.005+0.005*b);
+    let ramp=smoothstep(0.03,0.24,scene.cue.x-u*0.44-lane*0.02);
+    intensity=ramp*(0.62+3.1*pow(c,4.0))*(0.6+0.38*sin(t*6.0-23.0*u+lane));
+    tint=step(0.5,b);
+  }else{
+    // Anisotropic streaks for the final loss of telemetry.
+    let phi=TAU*a;
+    let distance=fract(b - t*(0.49+0.43*c));
+    let center=vec2f(0.27,-0.11);
+    pos=center+vec2f(cos(phi),sin(phi))*distance*2.8;
+    angle=phi;
+    scale=vec2f(distance*0.37+0.004,0.0015+c*0.002);
+    intensity=scene.cue.y*scene.cue.y*(0.14+c*c*1.5);
+    tint=step(0.53,c);
+  }
+  return Particle(vec4f(pos,scale),vec4f(intensity,tint,angle,far));
+}
+
 @compute @workgroup_size(64)
 fn compute_main(@builtin(global_invocation_id) globalId: vec3u) {
   let index = globalId.x;
+  if(scene.camera.w>0.5){
+    if(index<SEGMENT_COUNT){
+      let phi=f32(index)*TAU/f32(SEGMENT_COUNT);
+      let u=1.0-abs(atan2(sin(phi),cos(phi)))/PI;
+      let delta=scene.construction.y-u;
+      let built=smoothstep(-0.046,0.0,delta);
+      let leading=exp(-abs(delta)*62.0)*(1.0-smoothstep(0.98,1.0,scene.construction.y));
+      segments[index]=vec4f(phi,built,leading,wave(phi));
+    }
+    particles[index]=filmParticle(index);
+    return;
+  }
   if (index < SEGMENT_COUNT) {
     let arcProgress = (f32(index) + 0.5) / f32(SEGMENT_COUNT);
     let angle = arcProgress * TAU - 2.22;
@@ -126,6 +245,8 @@ struct SceneUniforms {
   construction: vec4f,
   lens: vec4f,
   camera: vec4f,
+  orbit: vec4f,
+  cue: vec4f,
 }
 
 struct Particle {
@@ -151,7 +272,9 @@ fn vertex_main(
     vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0),
     vec2f(-1.0, -1.0), vec2f(1.0, 1.0), vec2f(-1.0, 1.0),
   );
-  let particle = particles[instanceIndex];
+  // The second instance range sends only far sparks through the lens pass.
+  let farPass = instanceIndex >= ${namespace.particleCount}u;
+  let particle = particles[instanceIndex % ${namespace.particleCount}u];
   let corner = corners[vertexIndex];
   let angle = particle.style.z;
   let c = cos(angle);
@@ -167,6 +290,9 @@ fn vertex_main(
   );
   var output: VertexOutput;
   output.position = vec4f(clip, 0.02, 1.0);
+  if(scene.camera.w>0.5 && (particle.style.w>0.5)!=farPass){
+    output.position=vec4f(2.0,2.0,0.0,1.0);
+  }
   output.local = corner;
   output.style = particle.style;
   return output;
@@ -175,6 +301,11 @@ fn vertex_main(
 @fragment
 fn fragment_main(input: VertexOutput) -> @location(0) vec4f {
   let distance = length(input.local);
+  if(scene.camera.w>0.5) {
+    let core=exp(-dot(input.local,input.local)*5.2);
+    let color=mix(vec3f(0.24,0.65,1.56),vec3f(1.85,0.775,0.205),input.style.y);
+    return vec4f(color*core*input.style.x,0.0);
+  }
   let core = 1.0 - smoothstep(0.16, 0.82, distance);
   let halo = 1.0 - smoothstep(0.18, 1.0, distance);
   let energyColor = vec3f(0.10, 0.52, 1.55) * core + vec3f(0.035, 0.16, 0.48) * halo;

@@ -1,0 +1,281 @@
+/* 听山 */
+#landingSites { color:#bad2cb; font-size:15px }
+#landingSites>div { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; margin-top:8px }
+#landingSites button { background:#071717d9; padding:8px 0 }
+#landingSites button[aria-pressed=true] { background:#1d4943; border-color:#97dbcc; color:#c5ffef }
+#landingSites span { display:block; margin-top:3px; font:13px var(--font-mono); color:#f4d297 }
+.prologue-console[data-phase=signal] { gap:12px }
+body:has([data-workspace-view=environment].active) {
+  background: radial-gradient(ellipse at top,#162824,#060f0f 72%);
+}
+body:has([data-workspace-view=environment].active) .directive-band,
+[data-workspace-view=environment] > .workspace-heading,
+.track-console > .section-heading { display:none }
+[data-workspace-view=environment] { padding:0; background:#0c1919 }
+[data-workspace-view=environment] .environment-controllers { padding:22px }
+.track-console {
+  --gold:#f2ce8e;
+  --mint:#93ecd7;
+  --frost:#a2bbb8;
+  --edge:#2a4442;
+  --deep:#091617;
+  --book: "KaiTi","Kaiti SC","STKaiti","Songti SC","SimSun",serif;
+  position:relative;
+  overflow:visible;
+  padding:0;
+  font-size:14px;
+  color:#edf4ed;
+}
+.track-console button:not(.track-cell,.mine-node) {
+  font-size:13px;
+  border-radius:3px;
+  min-height:34px;
+  border-color:var(--edge);
+  transition:border-color .16s, background-color .16s;
+}
+.track-console button:not(.track-cell,.primary-button,.mine-node) { background-color:#132524 }
+.track-console button:hover:not(:disabled,.track-cell,.mine-node) { border-color:var(--mint); background-color:#23483f; color:white }
+.track-console button:disabled:not(.track-cell,.mine-node) { opacity:.53; cursor:default }
+#groveStage { position:relative; isolation:isolate }
+#groveStage .track { margin:0; height:clamp(199px,19vw,286px); border:0; --strip:39px }
+#groveStage .track.underground { height:92px }
+#groveStage .track::before { width:clamp(37px,6.2vw,76px) }
+#groveStage .track-cell { z-index:3 }
+#groveStage .track-cell.here { color:var(--mint); background:#123637; box-shadow:inset 0 2px var(--mint) }
+#groveStage .track-cell:not(:disabled) { text-decoration:underline; text-underline-offset:5px; text-decoration-color:#d2fad462 }
+#groveStage .track-cell:hover:enabled { background:#2e5346 }
+#groveStage::before {
+  content:""; position:absolute; inset:0 0 39px; pointer-events:none; z-index:1;
+  background:linear-gradient(180deg,#00161a8c,transparent 62%,#0414106b),
+    linear-gradient(100deg,#0410118c,transparent 40%);
+}
+.grove-title,#groveSound,#groveLandscape,#groveFirst,#groveRescue { position:absolute; z-index:4 }
+.grove-title { left:3%; top:10%; color:#f8e9c9; text-shadow:0 2px 6px #000 }
+.grove-title small { font-size:11px; letter-spacing:.13em }
+.grove-title h2 { font:normal clamp(30px,3.4vw,54px)/1.25 var(--book); letter-spacing:.16em; margin:3px 0 }
+#groveSound { right:1.4%; top:10px; background:#071912bd; color:#f9ebd2; border-color:#ebdfbb55; padding-inline:11px }
+#groveSound[aria-pressed=true] { color:var(--mint) }
+#groveFirst { top:31%; left:50%; transform:translateX(-50%); padding:16px 22px; color:#fff4d8; background:linear-gradient(110deg,#061715ea,#0d2021cd); border-left:2px solid var(--gold); font:20px/1.6 var(--book); text-wrap:balance }
+#groveFirst small { font:14px/1.45 var(--font-ui); color:#bcdbd5 }
+#groveLandscape { inset:0 0 39px; pointer-events:none }
+.grove-ripple { position:absolute; inset:0; border:1px solid #ffe198; border-radius:50%; opacity:0 }
+#groveStage { overflow:hidden }
+.track-console.answered #groveStage::before {
+  background:linear-gradient(180deg,#0a1937c9,#083c5270 67%,#1a172669);
+}
+.grove-aurora { display:none }
+.answered .grove-aurora {
+  display:block; position:absolute; inset:0; mix-blend-mode:screen;
+  background:radial-gradient(ellipse at 75% -10%,#caffcf88 0%,#79d2fe4f 28%,transparent 51%),
+    repeating-radial-gradient(ellipse 35% 120% at 53% -103%,transparent 0 19px,#ffe5a666 20px,transparent 21px 49px);
+  mask-image:linear-gradient(black,transparent 85%);
+  animation:grove-answer 6s ease-in-out infinite alternate;
+}
+@keyframes grove-answer { to { opacity:.45; transform:translateX(3%) } }
+@media(prefers-reduced-motion:reduce){ .answered .grove-aurora{animation:none} }
+#undercurrent { width:100%; height:100%; position:absolute; inset:0; overflow:visible; fill:none }
+#groveLines path { stroke-width:.85; opacity:.78; filter:drop-shadow(0 1px 2px #002b20) }
+#groveWaves { filter:drop-shadow(0 0 4px #b4fff8) }
+.track-console button.grove-tap {
+  pointer-events:auto; position:absolute; transform:translate(-50%,-48%);
+  top:24%; min-width:92px; border:1px solid color-mix(in srgb,var(--tree) 75%,transparent);
+  background:linear-gradient(165deg,#0a211ff7,#091619ed);
+  padding:7px 12px 6px; text-align:center; box-shadow:0 7px 22px #0015106b;
+  color:var(--tree); backdrop-filter:blur(5px);
+}
+.track-console button.grove-tap:active { transform:translate(-50%,-44%) }
+.track-console button.grove-tap:hover:enabled, .track-console button.grove-tap.queued:disabled {
+  background:var(--tree); color:#091512; border-color:var(--tree); opacity:1;
+}
+.grove-tap b { font:600 18px/1.25 var(--book); letter-spacing:.1em }
+.grove-tap kbd { font:11px var(--font-mono); padding:0 3px; border:1px solid; border-radius:2px; margin-left:4px; vertical-align:3px; opacity:.65 }
+.grove-tap span { display:block; font:12px/1.6 var(--font-ui) }
+.grove-tap i,#grovePickup i { position:absolute; width:9px; height:9px; background:var(--tree); transform:rotate(45deg); bottom:-5px; left:calc(50% - 4px); box-shadow:0 0 10px var(--tree) }
+.grove-tap.mature { box-shadow:0 0 20px #e9ffd746 }
+#grovePickup { position:absolute; top:84%; transform:translate(-50%,-50%) rotate(45deg); width:26px; height:26px; border:1px solid #ffe1a5; background:#221704b0; box-shadow:0 0 15px #ffc471a1 }
+#grovePickup i { inset:6px; background:#ffdc8a; width:12px; height:12px; border-radius:50%; box-shadow:0 0 12px #ffda85 }
+#groveFlash { position:absolute; bottom:19%; left:clamp(74px,var(--at),100% - 74px); white-space:nowrap; color:#ffebc4; text-shadow:0 2px 5px #000,0 0 12px #351e0b; font:700 24px var(--book); opacity:0 }
+#groveRescue { inset:0; display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:14px; background:#180f09ee; color:#f8d59c }
+#groveRescue b { font:26px var(--book) }
+.below .grove-title,.below #groveSound {display:none}
+#groveMeter { display:grid; grid-template-columns:1fr minmax(270px,2.4fr) 1.15fr; align-items:center; gap:4%; padding:10px 3%; background:linear-gradient(135deg,#122928,#0b171b); border-block:1px solid var(--edge) }
+#groveMeter span,#groveMeter small,.grove-side span,.grove-side small { color:var(--frost); font-size:12px }
+.grove-stock b { margin-left:12px; font:600 24px var(--font-mono); color:var(--gold) }
+.grove-stock small { display:block; margin-top:3px }
+.grove-lane>span { display:flex; align-items:center; justify-content:space-between }
+.grove-incoming { display:grid; grid-template-columns:1.45fr repeat(7,1fr); gap:4px; margin-top:5px }
+.grove-incoming>div,.grove-incoming>b,.grove-result { background:#0310118c; display:flex; align-items:center; justify-content:center; gap:6px; height:29px; font:13px var(--font-mono) }
+.grove-incoming>b { color:var(--gold); border:1px solid #906e3f }
+#arrivals span { font-size:11px; color:#8ba09d }
+.grove-incoming i { display:flex; gap:3px; align-items:center }
+.grove-incoming i b,.grove-result b { display:block; width:4px; height:14px; border-radius:1px }
+.grove-incoming .unison,.grove-result.unison { background:#d6ad5529; outline:1px solid #e1ba6760 }
+.grove-thermal>div,.grove-side>div,.grove-edit-head,.grove-head,.grove-tabs,.grove-tools,.grove-rules,#groveTrial { display:flex; align-items:center; justify-content:space-between; gap:8px }
+.grove-thermal b { color:var(--mint); font:18px var(--font-mono) }
+#heatMeter { display:block; appearance:none; width:100%; height:5px; border:0; margin:6px 0; background:#354d4e }
+#heatMeter::-webkit-meter-bar { border:none; height:5px; background:#354d4e }
+#heatMeter::-webkit-meter-optimum-value { background:var(--heat,var(--mint)) }
+#heatMeter::-moz-meter-bar { background:var(--heat,var(--mint)) }
+#groveMeter[data-hot=yes] { --heat:var(--gold) }
+#groveMeter[data-hot=trip] { --heat:#ff846d }
+#groveMeter .grove-thermal b { color:var(--heat,var(--mint)) }
+.track-console .manual-controls { display:flex; flex-wrap:wrap; width:auto; position:static; padding:10px 2%; align-items:center; background:#0c1818 }
+.track-console .manual-controls button { padding:0 12px }
+#groveHeart { margin-left:auto; color:var(--mint) }
+#groveHeart.critical { color:#ffb09a; border-color:#ef9e76 }
+#groveAuto,#groveMine { color:var(--gold) }
+.track-console .mine-viewport { margin:10px auto 0; width:96%; max-width:100% }
+.track-console .context-hint { color:var(--frost); font-size:12px; padding:0 2% 10px; position:static; margin:0 }
+.track-console.awake:not(:has(.mine-viewport:not([hidden]))) .context-hint { display:none }
+#groveRack { border-top:1px solid var(--edge); background:#0e1d1d }
+.grove-head { padding:0 2%; border-bottom:1px solid var(--edge) }
+.grove-tabs,.grove-tools { gap:0 }
+.grove-tabs button,.grove-tools button { white-space:nowrap }
+.track-console .grove-tabs button[data-g] { font-size:14px; background:none; color:var(--frost); padding:0 20px; border:0; border-radius:0; height:44px }
+.track-console .grove-tabs button[aria-pressed=true] { color:var(--gold); box-shadow:inset 0 -2px var(--gold) }
+#groveFeedback { font-size:13px; color:#f3d6a4; line-height:1.55 }
+.grove-content { display:grid; grid-template-columns:minmax(0,2.2fr) minmax(260px,1fr); gap:2.5%; padding:16px 2% 19px }
+.grove-page { min-width:0; align-self:start }
+.grove-side { border-left:1px solid var(--edge); padding-left:6% }
+.grove-side>div { flex-wrap:wrap; min-height:32px }
+.grove-side span b { color:var(--mint); font:600 15px var(--font-mono); margin-left:4px }
+.grove-side p,.grove-page p,.grove-page details { font-size:13px; color:#b4c9c4; margin:9px 0 0; line-height:1.75 }
+.grove-page p strong { color:#eee1be; font-weight:400 }
+#receiverControl { margin-top:8px; font-size:13px }
+.track-console select { padding:4px; background:#071415; color:#f2e6c8; border:1px solid var(--edge); border-radius:2px; font-size:13px }
+#groveIntro,.grove-notes { display:grid; grid-template-columns:1.6fr 1fr; gap:20px; align-items:center; padding:5px 0 }
+#groveIntro h3,.grove-notes h3 { font:normal 23px var(--book); margin:0 0 10px; color:#f5deb5 }
+.grove-tests,.grove-projects { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px }
+.track-console :is(.grove-projects,.grove-tests,#groveIntro) button[data-g] {
+  display:flex; flex-direction:column; justify-content:start; align-items:start; gap:6px; text-align:left; padding:12px 15px; color:#ecede1; line-height:1.55;
+  background:linear-gradient(135deg,#203a36,#102321); border:1px solid #689389; opacity:1;
+}
+.track-console :is(.grove-projects,.grove-tests,#groveIntro) button[data-g]:disabled { border-color:#294040; background:#101d1e; color:#c4d1ca }
+.grove-page button strong { font:600 18px var(--book); color:var(--gold) }
+.grove-page button[data-g] span { color:#b4c8c3; font-size:13px }
+.grove-page button b { margin-top:auto; color:var(--mint); font-weight:500 }
+.grove-page button:disabled b { color:#ac9880 }
+.grove-page button.built b,.grove-page button.won b { color:var(--mint) }
+.grove-notes { grid-template-columns:1fr 1fr; align-items:start }
+.grove-notes summary { cursor:pointer; color:var(--gold) }
+#groveLog { padding:0; margin:0; list-style:none; font-size:13px; line-height:1.7; color:#c0d9d1 }
+#groveLog li { border-bottom:1px solid var(--edge); padding:4px 0 }
+.grove-tests>small { grid-column:1/-1; color:var(--frost) }
+.grove-edit-head { justify-content:start; flex-wrap:wrap; color:#bed5cf; font-size:13px }
+.grove-tools { margin-left:auto; gap:4px; flex-wrap:wrap }
+.grove-tools button[data-g],#groveLoads button { min-height:30px; padding-inline:9px; font-size:12px }
+#groveLoads { justify-content:start; gap:5px; margin-top:8px }
+#groveLoads:not(:has(button:not([hidden]))) {display:none}
+#groveScope { display:grid; grid-template-columns:repeat(8,minmax(0,1fr)); gap:3px; margin-top:6px }
+#groveScope span {
+  font:11px var(--font-mono);
+  color:#b7e9df; text-align:center; padding-top:7px; height:30px;
+  background:linear-gradient(to top,#357c7280 var(--size),#081619 0);
+}
+#groveScope .chord { color:#ffdf94; background:linear-gradient(to top,#815926b0 var(--size),#081619 0) }
+#groveRack [data-g=copy] { color:var(--gold); border-color:#817150 }
+.track-console.below #groveIntro { display:none }
+.track-console.below :is(#moveBtn,#reverseBtn,#pickupBtn) { display:none }
+.track-console.below #groveStage .track { height:52px }
+.track-console.below #groveStage:has(#groveRescue:not([hidden])) .track { height:150px }
+.track-console .grove-page p { text-wrap:pretty }
+.track-console button.grove-tap.queued:disabled { background:var(--tree); color:#09201d; opacity:1 }
+#groveLoads button:before { content:"○ "; }
+#groveLoads button[aria-pressed=true]:before { content:"● "; }
+#groveLoads button[aria-pressed=true] { color:var(--mint); background:#144639 }
+#grovePlay { color:#071718; background:var(--mint); font-weight:600; min-width:92px }
+#grovePlay[aria-pressed=true] { background:#f7d297 }
+#grovePlay:hover:not(:disabled) { color:#0b281e; filter:brightness(1.12) }
+.grove-score { display:grid; grid-template-columns:68px repeat(8,minmax(0,1fr)); gap:4px; margin:8px 0; align-items:center; font:13px var(--font-mono); color:var(--frost) }
+.grove-score span[data-col] { text-align:center; font-size:12px }
+.grove-score span.now { color:#fff4d0 }
+.grove-score button[data-g] { border:1px solid #354745; min-height:31px; padding:0; border-radius:2px }
+.grove-score button::before { content:"·"; color:#608782 }
+.grove-score button[aria-pressed=true] { border-color:var(--tree); background:color-mix(in srgb, var(--tree) 17%, #0b1516) }
+.grove-score button[aria-pressed=true]::before { content:"◆"; color:var(--tree) }
+.grove-score button.now[data-g] { opacity:1; box-shadow:inset 0 0 0 1px #fff8dc66 }
+.grove-result.now { border-bottom:2px solid var(--gold) }
+#groveEstimate,.grove-rules { font-size:12px; color:var(--frost) }
+.grove-rules { justify-content:start; margin-top:10px; gap:20px; flex-wrap:wrap }
+#groveTrial { padding:10px 2%; background:#263022; color:#f2d299; font-size:13px }
+#groveTrial progress { flex:1; min-width:20px; accent-color:#e8c074 }
+#groveReset { flex:none; min-height:32px; font-size:12px; margin:4px 0 4px 8px }
+@media(min-width:981px) and (max-height:850px) {
+  .game-shell:has([data-workspace-view=environment].active) { padding-top:0 }
+  .game-shell:has([data-workspace-view=environment].active) .topbar { min-height:50px }
+  #groveStage .track { height:clamp(200px,28vh,235px) }
+  #groveStage .track::before { width:58px }
+  .grove-title h2 { font-size:34px }
+  .grove-title { top:6% }
+  .grove-content { padding-block:10px }
+  .track-console .manual-controls { padding-block:6px }
+}
+@media(max-width:980px) {
+  .grove-content { grid-template-columns:1fr; gap:14px }
+  .grove-side { border:0; border-top:1px solid var(--edge); padding:8px 0 0 }
+  .grove-head { align-items:start; flex-direction:column; gap:6px; padding-bottom:6px }
+  .grove-side>div { justify-content:start; gap:16px }
+  #groveMeter { gap:12px }
+  #groveStage .track { height:215px }
+  .track-console .manual-controls button { padding-inline:8px }
+}
+@media(max-width:720px) {
+  .workspace-tabs { flex-wrap:wrap }
+  #groveFlash { font-size:18px }
+  .grove-title { top:6%; left:2% }
+  .grove-title small,.grove-tap kbd { display:none }
+  .grove-title h2 { font-size:23px }
+  #groveStage .track { --strip:42px; height:200px }
+  #groveLandscape { bottom:42px }
+  .track-console button.grove-tap { min-width:55px; padding:4px 6px; top:25% }
+  .grove-tap b { font-size:15px }
+  .grove-tap span { font-size:11px }
+  #groveFirst { font-size:16px; width:72%; top:21%; padding:9px 12px }
+  #groveFirst small { font-size:12px }
+  #groveSound { top:44px; right:auto; left:3%; padding:0 7px }
+  #groveSound::after { content:"♫"; font-size:15px }
+  .track-console #groveSound { font-size:0; min-height:26px }
+  #groveMeter { grid-template-columns:1fr 1.5fr; gap:8px; padding:9px 3% }
+  .grove-stock b { font-size:20px; margin-left:7px }
+  .grove-lane { grid-row:2; grid-column:1/-1 }
+  #groveMeter .grove-thermal b { font-size:15px }
+  .grove-thermal>div { line-height:1 }
+  #groveMeter .grove-thermal small { font-size:10px }
+  .grove-incoming>div { gap:4px }
+  .grove-incoming { gap:2px }
+  #arrivals span { font-size:10px }
+  .track-console .manual-controls { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px }
+  .track-console .manual-controls button { min-height:35px; padding:2px 3px; font-size:12px; margin:0 }
+  .grove-content { padding:12px 3% }
+  .grove-content,.grove-notes,#groveIntro { grid-template-columns:minmax(0,1fr) }
+  #groveIntro { gap:9px }
+  #groveIntro h3 { font-size:19px }
+  #groveIntro button#firstDrum { padding:9px 11px; display:grid; grid-template-columns:1fr auto; align-items:center }
+  #firstDrum span { display:none }
+  .grove-tabs { width:100% }
+  .track-console .grove-tabs button[data-g] { padding:0 6px; flex:1; height:38px }
+  #groveFeedback { font-size:12px }
+  .grove-tools { width:100%; justify-content:start }
+  .grove-tools button[data-g] { padding:0 5px }
+  .grove-score { grid-template-columns:50px repeat(8,minmax(0,1fr)); gap:3px; font-size:11px }
+  .grove-score button[data-g] { min-height:35px }
+  .grove-result { gap:3px }
+  .grove-projects {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .grove-tests { grid-template-columns:minmax(0,1fr) }
+  .track-console :is(.grove-projects,.grove-tests) button[data-g] { padding:10px }
+  .grove-page button[data-g] span,.grove-page button[data-g] b { font-size:12px }
+  .workspace-tabs .rain-preview-link { font-size:12px }
+  #groveReset { margin-inline:1px; padding-inline:6px }
+  #groveTrial { gap:5px; font-size:11px }
+  .track-console .mine-viewport { min-width:0 }
+}
+@media(max-width:389px) {
+  #groveReturn span { display:none }
+  .workspace-tabs .workspace-tab { min-width:44px; padding-inline:7px }
+  .grove-title h2 { letter-spacing:0 }
+  #groveFirst { top:18%; padding:7px 10px; line-height:1.35; pointer-events:none }
+  .grove-incoming { grid-template-columns:48px repeat(7,1fr) }
+  .grove-incoming>b { font-size:11px }
+  .grove-incoming>div,#arrivals i { gap:2px }
+  #arrivals i b { width:3px }
+}

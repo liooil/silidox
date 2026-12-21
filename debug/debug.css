@@ -286,3 +286,18 @@
     flex: 1;
   }
 }
+
+/* Keep the diagnostics outside the formal playback and its control bar. */
+.debug-kerr-page.playing-film :is(.debug-toolbar, .debug-render-inspector),
+.debug-kerr-page:not(.playing-film) .opening-telemetry {
+  display: none;
+}
+.debug-kerr-page .debug-render-inspector {
+  bottom: 92px;
+  max-height: calc(100dvh - 176px);
+}
+@media (max-width: 900px), (max-height: 480px) {
+  .debug-kerr-page:not(.playing-film) .opening-hud { visibility: hidden; }
+  .debug-kerr-page .debug-toolbar { flex-direction: row; align-items: center; }
+  .debug-kerr-page .debug-toolbar span { display: none; }
+}

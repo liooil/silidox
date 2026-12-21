@@ -58,13 +58,13 @@
         <div class="debug-source-control">
           <span>背景源</span>
           <div class="debug-source" role="group" aria-label="背景源">
-            <button id="debugSourceStarsBtn" type="button" data-debug-source="stars" class="active">星空</button>
-            <button id="debugSourceGridBtn" type="button" data-debug-source="grid">诊断源平面</button>
+            <button id="debugSourceStarsBtn" type="button" data-debug-source="stars" aria-pressed="false">星空</button>
+            <button id="debugSourceGridBtn" type="button" data-debug-source="grid" class="active" aria-pressed="true">诊断源平面</button>
           </div>
         </div>
 
         <div class="debug-diagnostic-actions">
-          <button id="debugPixelCheckBtn" type="button">像素检查</button>
+          <button id="debugPixelCheckBtn" type="button">检查两种背景源</button>
         </div>
 
         <output class="debug-diagnostic-output" id="debugDiagnosticOutput">等待检验。</output>
@@ -73,11 +73,13 @@
 
     <script src="../src/data.js"></script>
     <script src="../src/renderer/kerr/grid-background.js"></script>
+    <script src="../src/renderer/kerr/voyage.js"></script>
     <script src="../src/renderer/kerr/kerr-lens.js"></script>
     <script src="../src/renderer/kerr/ring-direct.js"></script>
     <script src="../src/renderer/kerr/energy-flow.js"></script>
     <script src="../src/renderer/kerr/post-process.js"></script>
     <script src="../src/renderer/kerr/kerr-scene.js"></script>
+    <script src="../src/kerr-score.js"></script>
     <script src="../src/opening-kerr.js"></script>
     <script src="./kerr-opening.js"></script>
   </body>

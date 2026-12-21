@@ -22,31 +22,45 @@ file:///home/xiteng/src/silidox/debug/kerr-opening.html
 ```text
 index.html
   -> styles.css
+  -> rain.css
+  -> grove.css
   -> src/data.js
+  -> src/grove.js
   -> src/renderer/kerr/grid-background.js
+  -> src/renderer/kerr/voyage.js
   -> src/renderer/kerr/kerr-lens.js
   -> src/renderer/kerr/ring-direct.js
   -> src/renderer/kerr/energy-flow.js
   -> src/renderer/kerr/post-process.js
   -> src/renderer/kerr/kerr-scene.js
+  -> src/kerr-score.js
   -> src/opening-kerr.js
   -> src/simulation.js
   -> src/inner-landscape.js
+  -> src/rain.js
+  -> src/rain-scene.js
+  -> src/rain-view.js
   -> src/ladder-editor.js
   -> src/automation-plan.js
+  -> src/grove-view.js
   -> src/ui.js
   -> src/app.js
 ```
 
 所有文件继续使用经典脚本，并通过明确的 `Silidox*` 全局命名空间协作。
 
+- `forest.html` 直接进入 `index.html?forest`。试玩跳过取能环演出，复用正篇的序章和模拟，单独读写 `silidox.forest.save.v1` 和 `silidox.forest.ladder.v1`，不导入旧档。
+- `src/grove.js` 负责听山的传播、同拍收振、改装、鼓谱与试机。模拟每四个 250 ms 步长推进一拍，在途振动、余热与试机进度随存档保存。地表、矿井与工坊共用同一份资源和时钟。
+- `src/grove-view.js` 负责林地交互、鼓谱编辑、到达预览、声响和读数。预览与实测复用同一套传播和收振计算，音频不参与计时。
 - `src/data.js`：静态资源、森林与地下二叉矿路、建设、控制器与设备 I/O 定义；不读取存档或 DOM。
 - `src/renderer/kerr/grid-background.js`：生成正式开场使用的确定性程序化星空，以及调试页可切换的二维透镜校验源；两种源画布都上传为 WebGPU 纹理，不作为 Canvas 渲染降级。
-- `src/renderer/kerr/kerr-lens.js`：以 Schwarzschild 无量纲轨道方程建立稳定的反向光线追迹基线，并在明确边界内加入实时视觉用 Kerr 自旋修正；负责黑洞阴影、吸积盘、磁层、背景和远侧工程环的多重透镜像。该修正用于表现 frame dragging 与非对称临界曲线，不宣称为精确 Kerr 度规积分。
-- `src/renderer/kerr/ring-direct.js`：正式开场用带深度测试的透视视角，从取能环内侧检修甲板观察。分段甲板、护栏、输能轨和远侧环段共用同一圆弧，镜头沿环体短距离移动。调试全景保留原来的正投影环和施工前景。
-- `src/renderer/kerr/energy-flow.js`：compute shader 更新环段闭合状态、外围冷色输能 ribbon 和施工单位，独立 render pass 读取 storage buffer；强透镜区域内的施工活动由环源代理重建，区域外单位允许直接投影。
-- `src/renderer/kerr/post-process.js`：从 `rgba16float` 场景提取 Bloom，并统一执行曝光、tone mapping 与显示 gamma。
-- `src/renderer/kerr/kerr-scene.js`：组织星空或诊断源、局部透镜、环体、Bloom 和最终合成，并支持调试像素读回。正式开场始终选择星空及甲板 pass；调试全景可切换诊断源，并显示旧的环段、前景及能流。
+- `src/renderer/kerr/kerr-lens.js` 在 `M = 1` 的 Boyer-Lindquist 坐标中，以守恒量 `E`、`Lz`、`Q` 分离 Kerr 零测地线的径向势与极向势。实现使用 `xi = Lz/E`、`eta = Q/E²`。反向追迹时把方位角的径向拖曳单独积分，在随之转动的坐标系里用单位向量演化角位置，避免沿极轴积分方位角时的数值奇点。事件视界与顺行 ISCO 由自旋实时计算。吸积盘和调试全景中的远侧工程环在每次赤道面穿越时采样。光子环只使用临界轨道驻留时间作很弱的稳定补偿。调试全景的光学原点固定在视口中心，保留自旋造成的阴影横向位移。正式构图接近赤道面，保留频移色彩并压缩物理 `g³` 增亮的显示动态范围，用宽 Bloom 模拟镜头散射。当前采用单光线、薄盘和程序化辐射模型，未实现光束微分与完整辐射转移。
+- `src/renderer/kerr/voyage.js` 定义 22 秒时长、环段合拢进度、镜头与各 pass 共用的透视投影。正式序幕跟随工程舰进入施工区，随后拉远到取能环全景。
+- `src/renderer/kerr/ring-direct.js` 用深度测试绘制 144 个环段及工程舰队，分段甲板、护栏、输能轨和远侧环段共用同一圆弧。调试全景保留独立的正投影环和施工前景。
+- `src/renderer/kerr/energy-flow.js` 的 compute shader 根据镜头时间计算环段状态、舰队灯迹、焊接火花、输能弧和失联时的光迹。远侧火花并入工程环的透镜源，近侧火花在甲板 pass 后绘制。
+- `src/renderer/kerr/post-process.js` 从 HDR 场景提取五级 Bloom，完成曝光、色调映射与显示 gamma。失联时偏离自旋轴的画面扭曲是故事演出。
+- `src/renderer/kerr/kerr-scene.js` 管理 WebGPU 管线、资源、星空或诊断源、合成顺序和调试像素读回。
+- `src/kerr-score.js` 使用 Web Audio 合成声音。八音校准与林间复苏读取同一份 `PROLOGUE_RULES.ringSignature`。
 - `src/opening-kerr.js`：只负责克尔黑洞取能环开场的 DOM、生命周期、时间轴与视觉状态；WebGPU 不可用时只显示建设记录文字状态，不维护低保真画布降级，也不推进确定性模拟。
 - `src/simulation.js`：确定性的资源、停机、移动、建设、控制与阶段推进；不访问 DOM 或 localStorage。
 - `src/inner-landscape.js`：内景确定性内核；节点灵流、灵压、温度、杂质、稳定度推进与四类故障检测；不访问 DOM 或 localStorage。
@@ -55,17 +69,32 @@ index.html
 - `src/ui.js`：DOM 缓存、事件绑定、工作区和诊断界面渲染。
 - `src/app.js`：启动、固定步长时钟、模块编排、存档和下载。
 
+### 青溪旧坛
+
+`src/rain.js` 在本地确定性地计算水量、风、蓄云和分流，读档时按阶段重新验证八拍雨谱与三场风。只接受既定指令和整数拍号。`src/rain-view.js` 负责交互和试演计时，`src/rain-scene.js` 绘制雨、水纹，按需合成琴音。画面和音频均不推进世界时钟。
+
+正篇把勘验状态保存在 `silidox.save.v2` 的 `inner.rain`。勘验对话框打开期间暂停固定步长，原有暂停标志保持不变。回到正篇后，行雨随零式每 250 毫秒从丹田取灵，八拍共用十二分。用完一整谱才推进林地再生。关闭页面不补算时间。
+
+`rain.html` 直接加载 `rain.css`、`data.js`、以上三个脚本和 `rain-preview.js`，仅持有内存中的勘验状态。该入口不加载主应用、模拟时钟、设备程序或玩家存档。
+
+### 克尔黑洞开场
+
 正式开场的 Render Graph 顺序为：
 
 ```text
-far-ring-source.render
+simulation.compute
+  -> far-ring-source.render
+  -> far-sparks.render （施工前沿仍在远侧时）
   -> kerr-lens.fragment
   -> ring-deck.render
+  -> energy-ribbons.render
   -> bloom.render
   -> tone-map.render
 ```
 
-先将同一条实体环的远侧栅格化为透明的 HDR 源纹理。透镜 pass 以平滑衰减的屏幕空间薄透镜近似反查它的直接像和倒像，按光线捕获与前方吸积盘透过率合成；这不是对工程环光路的精确 Kerr 积分。近侧甲板随后独立绘制，不经过远侧光路的扭曲。近、远两侧共用几何与材质，不另画一条远环。正式画面略微拉开上方倒像与吸积盘的间距；蓝色导航灯先在远侧环源上变亮，两道弧采样同一帧，减弱动态模式下则使用常亮。
+正式开场从同一份环段状态生成远侧与近侧几何。远侧结构先栅格化为透明 HDR 纹理，火花按施工位置分流。透镜 pass 使用屏幕空间薄透镜近似反查远侧结构和火花的直接像与倒像，并按光线捕获和吸积盘透过率合成。近侧甲板和舰体独立绘制。工程结构的光路和能流采用视觉近似，Kerr 零测地线追迹只用于天体部分。
+
+新存档自动静音播放，用户可随时开启声音或跳过。播放期间暂停游戏，隐藏标签页时挂起时间线和声音。结束或跳过时恢复原暂停状态。减弱动态偏好会固定镜头和粒子时间并取消失联扭曲。WebGPU 不可用时显示文字，正式入口 5 秒后自动继续。`opening.html` 可有声重播同一时间线，仅加载静态数据和演出脚本，不读取或写入存档。
 
 调试全景保留独立的 Render Graph：
 
@@ -80,7 +109,7 @@ simulation.compute
   -> tone-map.render
 ```
 
-调试全景中，`ring-direct.render` 消费与 compute pass 相同的环段 storage buffer；透镜 pass 中的程序化环源只负责远侧环和施工活动的弯曲像。正式开场不复用该代理或施工粒子。
+调试全景中，`ring-direct.render` 消费与 compute pass 相同的环段 storage buffer；透镜 pass 中的程序化环源只负责远侧环和施工活动的弯曲像。正式开场有独立的施工粒子分布。
 
 正式开场把文案、WebGPU 画面和操作条放进三个不重叠的区域。竖屏以较宽取景保留巨构周边，横屏以较近取景突出阴影和吸积盘。吸积盘的白金高光、外缘暗红与蓝钢结构分别在各自的 pass 中着色，不是覆盖在黑洞前的屏幕特效。正式入口按画面方向限制绘制像素预算，调试入口仍保留独立取景和读回工具。
 

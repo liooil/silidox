@@ -1,7 +1,6 @@
 // Kerr black-hole extraction-ring opening lifecycle. Browser-only; no simulation logic here.
 (function defineSilidoxOpening(global) {
-  const INTRO_SECONDS = 8;
-  const CONSTRUCTION_SECONDS = 17;
+  const INTRO_SECONDS = global.SilidoxKerr?.duration ?? 22;
   const RENDERER_TIMEOUT_MS = 6000;
   const FALLBACK_CONTINUE_MS = 5000;
   const DEBUG_TIMELINE_SECONDS = 30;
@@ -13,7 +12,7 @@
 
       <div class="opening-hud">
         <div class="opening-titleblock">
-          <span>地球人类巨构工程 / 引力与时空数据</span>
+          <span>地球人类　／　巨构工程档案</span>
           <h2 id="kerrOpeningTitle">克尔黑洞取能环</h2>
           <p id="kerrOpeningSubtitle">
             施工阵列正在闭合。最后一组校准脉冲已经写入机体档案。
@@ -51,6 +50,7 @@
           <li data-opening-step="2">取能环闭合</li>
         </ol>
         <div class="opening-progress" aria-hidden="true"><i id="kerrOpeningProgress"></i></div>
+        <button class="opening-sound" id="kerrSound" type="button" aria-pressed="false">开启声音</button>
         <button class="opening-enter" id="kerrOpeningEnter">确认施工记忆</button>
         <p id="kerrRendererStatus" role="status">等待渲染管线。</p>
       </div>
@@ -72,7 +72,6 @@
 
     if (options.cinematicLayout) {
       els.root.dataset.layout = "cinema";
-      els.subtitle.textContent = "取能环内侧检修甲板。最后一组校准脉冲已经写入机体档案。";
     }
 
     let renderer = null;
@@ -96,7 +95,58 @@
     const reducedMotion = Boolean(
       global.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches,
     );
-    const renderStyle = { cinematic: Boolean(options.cinematicLayout), reducedMotion };
+    let audio = null;
+    let hiddenAt = null;
+    const renderStyle = { cinematic: true, reducedMotion };
+    const soundAvailable = Boolean(global.AudioContext && global.SilidoxKerr?.score);
+    els.soundBtn.addEventListener("click", toggleSound);
+    document.addEventListener?.("visibilitychange", visibilityChanged);
+
+    function visibilityChanged() {
+      if (!active || !renderer) return;
+      const now = performance.now();
+      if (document.hidden) {
+        hiddenAt ??= now;
+        const current = audio;
+        if (current) void current.suspend().catch(() => { if (audio === current) stopAudio(); });
+      } else if (hiddenAt != null) {
+        startedAt += now - hiddenAt;
+        hiddenAt = null;
+        debugLastFrameAt = now;
+        const current = audio;
+        if (current) void current.resume().catch(() => { if (audio === current) stopAudio(); });
+      }
+    }
+
+    function stopAudio() {
+      if (audio) void audio.close().catch(() => {});
+      audio = null;
+      els.soundBtn.textContent = "开启声音";
+      els.soundBtn.setAttribute?.("aria-pressed", "false");
+    }
+
+    function startScore() {
+      try {
+        const offset = Math.max(0, (performance.now() - startedAt) / 1000);
+        global.SilidoxKerr.score(audio, offset);
+      } catch {
+        stopAudio();
+      }
+    }
+
+    function toggleSound() {
+      if (!active || debugPlayback.enabled || !soundAvailable || audio) return stopAudio();
+      try {
+        const context = audio = new global.AudioContext();
+        void context.resume().catch(() => { if (audio === context) stopAudio(); });
+        els.soundBtn.textContent = "静音";
+        els.soundBtn.setAttribute?.("aria-pressed", "true");
+        if (renderer) startScore();
+      } catch {
+        stopAudio();
+      }
+    }
+
 
     els.enterBtn.addEventListener("click", completeOpening);
 
@@ -110,8 +160,10 @@
       return beginOpening(nextRestorePause);
     }
 
-    function play() {
-      return beginOpening(false, { restart: true });
+    function play({ sound = false } = {}) {
+      const began = beginOpening(false, { restart: true });
+      if (began && sound) toggleSound();
+      return began;
     }
 
     function beginOpening(nextRestorePause, { restart = false } = {}) {
@@ -127,6 +179,7 @@
       delete els.root.dataset.webgpuFailure;
       delete els.root.dataset.webgpuFailureDetail;
       els.gpuCanvas.hidden = false;
+      els.subtitle.hidden = Boolean(options.cinematicLayout);
       document.body.classList.add("opening-active");
       options.onStart?.({ restorePause });
       updateHud(0, "pending");
@@ -150,11 +203,10 @@
           return;
         }
         clearInitializationTimer();
-        startedAt = debugLastFrameAt = performance.now();
         renderer = nextRenderer;
         els.root.dataset.renderer = "webgpu";
         els.gpuCanvas.hidden = false;
-        const initialTime = debugPlayback.enabled ? debugPlayback.timeSeconds : 0;
+        const initialTime = debugPlayback.enabled ? debugPlayback.timeSeconds : reducedMotion ? 12 : 0;
         const initialProgress = debugPlayback.enabled ? debugPlayback.progress : 0;
         updateHud(initialProgress, "webgpu");
         const initialSourceMode = debugPlayback.enabled ? debugPlayback.sourceMode : "stars";
@@ -164,6 +216,10 @@
           tracer: debugPlayback.tracer,
           sourceMode: initialSourceMode,
         });
+        // The first draw also uploads the sky. Start the clock after that work.
+        startedAt = debugLastFrameAt = performance.now();
+        if (audio) startScore();
+        if (document.hidden) visibilityChanged();
         void renderer.device?.lost?.then(() => {
           showRendererFallback({ code: "device_lost" }, runToken);
         });
@@ -189,6 +245,7 @@
     function showRendererFallback(error, runToken) {
       if (!active || runToken !== renderRun) return;
       const fallbackRun = ++renderRun;
+      stopAudio();
       clearInitializationTimer();
       if (frameId) global.cancelAnimationFrame(frameId);
       frameId = 0;
@@ -202,6 +259,13 @@
       els.root.dataset.webgpuFailure = failure.code;
       els.root.dataset.webgpuFailureDetail = failure.text;
       els.gpuCanvas.hidden = true;
+      const signature = global.SilidoxData?.PROLOGUE_RULES?.ringSignature?.join("") || "";
+      els.subtitle.hidden = false;
+      els.subtitle.textContent = [
+        "取能环闭合。第一次取能开始。",
+        "校准脉冲　" + signature,
+        "接收到未知回波。随后，舰队失联。",
+      ].join("\n");
       updateHud(0, "unsupported", failure.text);
       if (options.autoContinueOnRendererFailure) {
         fallbackTimer = global.setTimeout(() => {
@@ -212,6 +276,10 @@
 
     function renderFrame(now) {
       if (!active || !renderer) return;
+      if (hiddenAt != null) {
+        frameId = global.requestAnimationFrame(renderFrame);
+        return;
+      }
       let displayTime;
       let progress;
       if (debugPlayback.enabled) {
@@ -225,9 +293,9 @@
         progress = debugPlayback.progress;
       } else {
         const elapsed = Math.max(0, (now - startedAt) / 1000);
-        const cinematicTime = elapsed * CONSTRUCTION_SECONDS / INTRO_SECONDS;
-        displayTime = reducedMotion ? Math.min(cinematicTime, 4.5) : cinematicTime;
-        progress = Math.min(1, elapsed / INTRO_SECONDS);
+        if (elapsed >= INTRO_SECONDS) return completeOpening();
+        displayTime = reducedMotion ? 12 : elapsed;
+        progress = elapsed / INTRO_SECONDS;
       }
       debugLastFrameAt = now;
       updateHud(progress, renderer.backend);
@@ -259,6 +327,8 @@
       if (Object.hasOwn(patch, "sourceMode")) {
         debugPlayback.sourceMode = patch.sourceMode === "grid" ? "grid" : "stars";
       }
+      renderStyle.cinematic = !debugPlayback.enabled;
+      if (debugPlayback.enabled && audio) stopAudio();
       debugLastFrameAt = performance.now();
       if (active && renderer && debugPlayback.enabled) {
         updateHud(debugPlayback.progress, renderer.backend);
@@ -300,35 +370,41 @@
 
     function dispose() {
       stopOpening();
+      document.removeEventListener?.("visibilitychange", visibilityChanged);
+      els.soundBtn.removeEventListener("click", toggleSound);
       els.enterBtn.removeEventListener("click", completeOpening);
     }
 
     function updateHud(progress, backend, statusDetail = "") {
       const backendKey = String(backend).toLowerCase();
-      const closure = constructionClosure(progress);
-      els.enterBtn.textContent = backendKey === "webgpu" && progress >= 1
-        ? "进入游戏"
-        : backendKey === "unsupported" ? "进入游戏" : "跳过开场";
-      els.progress.style.width = `${Math.round(progress * 100)}%`;
-      els.phaseReadout.textContent = `${String(Math.round(closure * 100)).padStart(2, "0")}%`;
-      els.beamReadout.textContent =
-        progress < 0.28
-          ? "引力测绘"
-          : progress < 0.62
-            ? "锚点展开"
-            : progress < 0.88
-              ? "环段闭合"
-              : `${(64 + closure * 420).toFixed(1)} PW`;
-      els.status.textContent =
-        backendKey === "webgpu"
-          ? !debugPlayback.enabled && progress >= 0.9
-            ? "轨道遥测中断。施工记录只剩最后一组脉冲。"
-            : "取能环施工记录 · 校准脉冲已归档"
-          : backendKey === "unsupported"
-            ? options.autoContinueOnRendererFailure
-              ? "此设备暂时无法播放巨构画面，5 秒后自动进入游戏。"
-              : statusDetail || "WEBGPU 不可用 / 建设记录文本"
-            : "正在准备巨构画面，可随时跳过。";
+      const film = !debugPlayback.enabled;
+      const k = global.SilidoxKerr;
+      const t = progress * INTRO_SECONDS;
+      const closure = film && k?.closure ? k.closure(progress) : constructionClosure(progress);
+      const unsupported = backendKey === "unsupported";
+      const lost = film && t >= 19.56 && !unsupported;
+      const signal = global.SilidoxData?.PROLOGUE_RULES?.ringSignature;
+      const bits = signal && t >= k?.signatureStart
+        ? signal.slice(0, 1 + Math.floor((t - k.signatureStart) / k.signatureInterval)).join("") : "";
+      const output = 484 * Math.min(1, Math.max(0, (t - 12.4) / 3.3));
+      const stage = t < 5.1 ? "编队抵达" : t < 12.4 ? "双向合拢" : t < 16.7
+        ? output.toFixed(1) + " PW" : t < 18.3 ? "异常回波" : "失联";
+      const caption = t < 5.1 ? "工程舰队进入引力井" : t < 12.4 ? "取能环合拢中"
+        : t < 14 ? "环体闭合　·　开始取能" : t < 16.7 ? "校准脉冲　" + bits.padEnd(8, "·")
+        : t < 18.3 ? "收到回波　·　来源未知" : "轨道遥测中断";
+      els.root.dataset.signal = lost ? "lost" : film && t >= 16.7 ? "fault" : "normal";
+      els.soundBtn.hidden = !soundAvailable || !film || unsupported;
+      setText(els.enterBtn, unsupported ? (options.returnLabel || "进入游戏") : "跳过开场");
+      els.progress.style.width = Math.round(progress * 1000) / 10 + "%";
+      setText(els.phaseReadout, t >= 18.3 && film ? "—" : Math.round(closure * 100) + "%");
+      setText(els.beamReadout, film ? stage : "工程检查");
+      setText(els.status, backendKey === "webgpu"
+        ? lost ? "" : film ? caption : "取能环施工记录 · 校准脉冲已归档"
+        : unsupported
+          ? options.autoContinueOnRendererFailure
+            ? "当前设备无法播放巨构画面，5 秒后自动进入游戏。"
+            : statusDetail || "WEBGPU 不可用 / 建设记录文本"
+          : "正在准备巨构画面，可随时跳过。");
       const currentStep = progress < 0.34 ? 0 : progress < 0.72 ? 1 : 2;
       els.steps.forEach((step, index) => {
         step.classList.toggle("active", index <= currentStep);
@@ -338,6 +414,8 @@
     function stopOpening() {
       renderRun += 1;
       active = false;
+      hiddenAt = null;
+      stopAudio();
       if (frameId) global.cancelAnimationFrame(frameId);
       frameId = 0;
       clearInitializationTimer();
@@ -355,6 +433,7 @@
       play,
       setDebugPlayback,
       getDebugPlayback,
+      get active() { return active; },
       readDiagnosticPixels,
       dispose,
     };
@@ -382,6 +461,10 @@
     );
   }
 
+  function setText(element, value) {
+    if (element.textContent !== value) element.textContent = value;
+  }
+
   function constructionClosure(progress) {
     return Math.max(0, Math.min(1, (progress - 0.58) / 0.34));
   }
@@ -399,6 +482,7 @@
       root,
       gpuCanvas: byId("kerrOpeningGpuCanvas"),
       enterBtn: byId("kerrOpeningEnter"),
+      soundBtn: byId("kerrSound"),
       subtitle: byId("kerrOpeningSubtitle"),
       progress: byId("kerrOpeningProgress"),
       spinReadout: byId("kerrSpinReadout"),

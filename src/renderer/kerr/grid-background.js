@@ -34,76 +34,91 @@
     return namespace.createSourceCanvas(width, height, namespace.sourceModes.stars);
   };
 
-  namespace.paintStarCanvas = function paintStarCanvas(canvas, width, height) {
-    canvas.width = Math.max(1, width);
-    canvas.height = Math.max(1, height);
-    const context = canvas.getContext("2d", { alpha: false });
-    if (!context) throw new Error("Kerr star field requires a 2D canvas context");
+  // Value noise sampled once at resize. Keep all scales in the same plane
+  // so a patch of dust and the stars behind it acquire the same lens image.
+  function nebula(ctx, width, height) {
+    const layer = document.createElement("canvas");
+    const w = layer.width = Math.min(1050,width);
+    const h = layer.height = Math.min(860,height);
+    const buffer = layer.getContext("2d");
+    const image = buffer.createImageData(w,h);
+    const table = Float32Array.from({length:65536},(_,i)=>hash01(i*17.53));
+    function noise(x,y) {
+      const ix=Math.floor(x),iy=Math.floor(y);
+      const k=ix+iy*513;
+      let u=x-ix,v=y-iy;
+      u=u*u*(3-2*u); v=v*v*(3-2*v);
+      return (table[k&65535]*(1-u)+table[(k+1)&65535]*u)*(1-v)
+        +(table[(k+513)&65535]*(1-u)+table[(k+514)&65535]*u)*v;
+    }
+    function cloud(x,y,count) {
+      let sum=0, amplitude=0.52;
+      for(let i=0;i<count;i++){
+        sum+=noise(x,y)*amplitude;
+        const p=x;
+        x=1.86*x-0.95*y+31.3;
+        y=0.95*p+1.86*y-14.8;
+        amplitude*=0.53;
+      }
+      return sum;
+    }
+    for(let j=0;j<h;j++) for(let i=0;i<w;i++){
+      const x=i/w, y=j/h;
+      const v=y-0.68+x*0.42;
+      const bend=cloud(4*x+13,v*4,4)-0.52;
+      const haze=cloud(8*x+2*bend,v*11+2.5*bend,7);
+      const vein=cloud(13*x+2.4*haze,v*24+4*bend,7);
+      const dust=cloud(26*x+vein*4,v*51+haze*3,5);
+      const axis=v+0.23*bend+0.1*(haze-0.52);
+      const lane=Math.exp(-Math.abs(axis)*9.3);
+      const knot=Math.exp(-Math.abs(axis+0.035)*24);
+      const shadow=Math.max(0.0,Math.min(0.92, (0.9-vein-0.32*dust)*3.9));
+      const light=(haze*haze*lane*1.75+knot*0.27)*(1.0-shadow*0.95)*(.35+dust*1.48);
+      const gas=Math.max(0,haze-0.28)**2*0.94+0.24*lane;
+      const warm=Math.max(0,Math.min(1,(cloud(x*3.2+4.4,y*3,3)-0.33)*3.65));
+      const k=(i+j*w)*4;
+      image.data[k]=3+gas*26+light*(65+117*warm);
+      image.data[k+1]=5+gas*34+light*(98+11*warm);
+      image.data[k+2]=12+gas*61+light*(171-92*warm);
+      image.data[k+3]=255;
+    }
+    buffer.putImageData(image,0,0);
+    ctx.drawImage(layer,0,0,width,height);
+  }
 
-    const safeWidth = canvas.width;
-    const safeHeight = canvas.height;
-    const minimumDimension = Math.min(safeWidth, safeHeight);
-    context.fillStyle = "#010207";
-    context.fillRect(0, 0, safeWidth, safeHeight);
-
-    context.save();
-    context.translate(safeWidth * 0.52, safeHeight * 0.46);
-    context.rotate(-0.20);
-    const bandHeight = Math.max(96, minimumDimension * 0.34);
-    const galaxy = context.createLinearGradient(0, -bandHeight, 0, bandHeight);
-    galaxy.addColorStop(0, "rgba(7, 12, 24, 0)");
-    galaxy.addColorStop(0.33, "rgba(15, 35, 61, 0.17)");
-    galaxy.addColorStop(0.50, "rgba(35, 39, 72, 0.19)");
-    galaxy.addColorStop(0.66, "rgba(20, 37, 59, 0.15)");
-    galaxy.addColorStop(1, "rgba(5, 9, 20, 0)");
-    context.fillStyle = galaxy;
-    context.fillRect(-safeWidth, -bandHeight, safeWidth * 2, bandHeight * 2);
-    context.restore();
-
-    const starCount = Math.min(1550, Math.max(275, Math.round((safeWidth * safeHeight) / 1080)));
-    for (let index = 0; index < starCount; index += 1) {
-      const x = hash01(index * 11.73 + 2.17) * safeWidth;
-      const baseY = hash01(index * 19.91 + 8.41);
-      const bandBias = (hash01(index * 5.37 + 4.03) - 0.5) * 0.34;
-      const galaxyY = 0.46 - (x / safeWidth - 0.52) * 0.20 + bandBias;
-      const inBand = hash01(index * 29.17 + 6.11) > 0.46;
-      const y = (inBand ? galaxyY : baseY) * safeHeight;
-      if (y < 0 || y > safeHeight) continue;
-
-      const energy = Math.pow(hash01(index * 41.31 + 1.27), 5.2);
-      const radius = 0.35 + energy * 1.65;
-      const warmth = hash01(index * 13.57 + 9.73);
-      const alpha = 0.12 + energy * 0.68;
-      context.fillStyle =
-        warmth > 0.82
-          ? `rgba(255, 220, 174, ${alpha})`
-          : warmth < 0.18
-            ? `rgba(170, 208, 255, ${alpha})`
-            : `rgba(226, 234, 244, ${alpha})`;
-      context.beginPath();
-      context.arc(x, y, radius, 0, Math.PI * 2);
-      context.fill();
-
-      if (energy > 0.78) {
-        context.strokeStyle = `rgba(224, 235, 255, ${alpha * 0.42})`;
-        context.lineWidth = 0.7;
-        context.beginPath();
-        context.moveTo(x - radius * 3.2, y);
-        context.lineTo(x + radius * 3.2, y);
-        context.moveTo(x, y - radius * 2.2);
-        context.lineTo(x, y + radius * 2.2);
-        context.stroke();
+  namespace.paintStarCanvas = function paintStarCanvas(canvas,width,height) {
+    canvas.width=Math.max(1,width);
+    canvas.height=Math.max(1,height);
+    const ctx=canvas.getContext("2d",{alpha:false});
+    if(!ctx) throw new Error("Kerr star field requires a 2D canvas context");
+    const w=canvas.width,h=canvas.height;
+    nebula(ctx,w,h);
+    ctx.globalCompositeOperation="lighter";
+    const amount=Math.min(85000,Math.max(12000,Math.round(w*h/15)));
+    for(let i=0;i<amount;i++){
+      const x=hash01(i+31.6)*w;
+      const scatter=hash01(i+6351.2)+hash01(i+711.4)+hash01(i+0.9)-1.5;
+      const y=h*(i%3 ? 0.68-0.42*x/w+scatter*0.162 : hash01(i+17.14));
+      if(y<0 || y>=h)continue;
+      const m=hash01(i+77.4);
+      const size=0.34+0.37*m+Math.pow(m,96)*0.72;
+      const c=hash01(i+52.7);
+      ctx.fillStyle=c<0.23?"#ffca9e":c<0.58?"#8ebaff":"#e7f3ff";
+      ctx.globalAlpha=0.12+0.36*m*m+0.52*Math.pow(m,13);
+      ctx.fillRect(x,y,size,size);
+      if(m>0.9994){
+        const r=m>0.99994?16:6;
+        const glow=ctx.createRadialGradient(x+1,y+1,0,x+1,y+1,r);
+        glow.addColorStop(0,"#ffffffdb");
+        glow.addColorStop(0.18,c<0.23?"#ffb3705e":"#84b8ff66");
+        glow.addColorStop(1,"#294db800");
+        ctx.fillStyle=glow;
+        ctx.fillRect(x+1-r,y+1-r,r*2,r*2);
+        ctx.fillRect(x-r,y+0.9,2*r,0.5);
       }
     }
-
-    const dustCount = Math.round(starCount * 0.34);
-    context.fillStyle = "rgba(162, 181, 210, 0.13)";
-    for (let index = 0; index < dustCount; index += 1) {
-      const x = hash01(index * 23.71 + 17.4) * safeWidth;
-      const centerY = safeHeight * (0.46 - (x / safeWidth - 0.52) * 0.20);
-      const y = centerY + (hash01(index * 31.13 + 3.2) - 0.5) * minimumDimension * 0.25;
-      context.fillRect(x, y, 0.8, 0.8);
-    }
+    ctx.globalAlpha=1;
+    ctx.globalCompositeOperation="source-over";
   };
 
   namespace.createGridCanvas = function createGridCanvas(width, height) {
@@ -122,8 +137,8 @@
     if (!context) throw new Error("Kerr diagnostic grid requires a 2D canvas context");
 
     const minimumDimension = Math.min(width, height);
-    const centerX = Math.round((width + minimumDimension * 0.1) * 0.5) + 0.5;
-    const centerY = Math.round((height - minimumDimension * 0.15) * 0.5) + 0.5;
+    const centerX = Math.round(width * 0.5) + 0.5;
+    const centerY = Math.round(height * 0.5) + 0.5;
     const minorStep = 24;
     const majorStep = minorStep * 4;
     const gradient = context.createRadialGradient(

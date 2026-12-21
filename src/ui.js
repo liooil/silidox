@@ -19,7 +19,9 @@
     const els = cacheElements();
     let selectedWorkspace = "body";
     let selectedProgramId = "body.heart";
+    let listenAt = 8;
     const renderSignatures = new WeakMap();
+    const grove = global.SilidoxGroveView.create(handlers);
 
     wireStaticEvents();
 
@@ -33,13 +35,25 @@
       els.pauseBtn.addEventListener("pointerdown", () => handlers.onAction("togglePause"));
       els.heartbeatBtn.addEventListener("pointerdown", () => handlers.onPrimaryAction());
       els.prologueRoute.addEventListener("click", () => handlers.onAction("prologueRoute"));
+      els.landingSites.addEventListener("click", e => {
+        const choice = e.target.closest("[data-listen]");
+        if (!choice) return;
+        listenAt = Number(choice.dataset.listen);
+        for (const btn of els.landingSites.querySelectorAll("button")) {
+          btn.setAttribute("aria-pressed", String(choice === btn));
+        }
+      });
       els.prologueAction.addEventListener("click", () => {
         const action = els.prologueAction.dataset.action;
         if (!action) return;
-        handlers.onAction(action);
+        handlers.onAction(action, action === "prologueExplore" ? listenAt : null);
         if (action === "prologueExplore" && handlers.getState().unlocks.environment) {
           selectWorkspace("environment");
         }
+      });
+      els.track.addEventListener("click", event => {
+        const cell = event.target.closest("[data-surface-action]");
+        if (cell && !cell.disabled) handlers.onAction(cell.dataset.surfaceAction);
       });
       els.moveBtn.addEventListener("pointerdown", () => handlers.onAction("move"));
       els.reverseBtn.addEventListener("pointerdown", () => handlers.onAction("reverse"));
@@ -50,6 +64,9 @@
       els.ascendBtn.addEventListener("pointerdown", () => handlers.onAction("ascend"));
       els.innerPulseBtn.addEventListener("pointerdown", () => handlers.onAction("innerPulse"));
       els.buildInnerBuffer.addEventListener("click", () => handlers.onAction("buildInnerBuffer"));
+      els.openRain.addEventListener("click", handlers.onRain);
+      els.castRain.addEventListener("click", () => handlers.onAction("rain", { type: "cast" }));
+      els.stopRain.addEventListener("click", () => handlers.onAction("rain", { type: "stop" }));
       els.setInnerFeedback.addEventListener("click", () => handlers.onAction("setInnerFeedback"));
       els.toggleInnerPractice.addEventListener("click", () => handlers.onAction(
         els.toggleInnerPractice.dataset.action,
@@ -185,8 +202,17 @@
       if (!unlocked) selectWorkspace("body");
     }
 
-    function formatWaveform(pulses) {
-      return pulses.map((pulse) => pulse ? "▆" : "▁").join(" ");
+    function renderWaveform(element, pulses, reference) {
+      const bits = pulses.join("");
+      if (renderSignatures.get(element) === bits) return;
+      renderSignatures.set(element, bits);
+      element.replaceChildren(...pulses.map((pulse, i) => {
+        const cell = document.createElement("span");
+        cell.textContent = String(pulse);
+        cell.classList.toggle("high", Boolean(pulse));
+        cell.classList.toggle("mismatch", pulse !== reference[i]);
+        return cell;
+      }));
     }
 
     function renderPrologue(state) {
@@ -195,11 +221,20 @@
       els.regularBodyGrid.hidden = visible;
       if (!visible) return;
       const { phase, route, samples } = state.prologue;
+      els.prologueTitle.textContent = {
+        pulse: "林间复苏", scan: "微弱回波", noise: "起搏干扰",
+        sync: "静默采样", signal: "同一段节律",
+      }[phase];
+      els.prologueBoot.textContent = phase === "pulse"
+        ? "取能环失联。最后一组校准脉冲，仍在机体里回响。"
+        : "单元编号 32500　/　U+7EF4　/　维";
+      els.prologueConsole.dataset.phase = phase;
+      els.landingSites.hidden = phase !== "signal";
       const sensorPath = route === "sensor";
       const { powerUnits, scanPower, ringSignature, noisyTrace } = PROLOGUE_RULES;
       const sensorPower = sensorPath ? scanPower : powerUnits - scanPower;
 
-      els.prologuePower.hidden = phase === "pulse";
+      els.prologuePower.hidden = phase === "pulse" || phase === "signal";
       els.prologueCorePower.textContent = `${powerUnits - sensorPower} / ${powerUnits}`;
       els.prologueSensorPower.textContent = `${sensorPower} / ${scanPower} 所需`;
       els.prologueRoute.hidden = !["scan", "noise"].includes(phase);
@@ -208,10 +243,10 @@
 
       const hasTrace = phase === "noise" || phase === "sync" || phase === "signal";
       els.prologueTraces.hidden = !hasTrace;
-      els.prologueArchiveTrace.textContent = formatWaveform(ringSignature);
+      renderWaveform(els.prologueArchiveTrace, ringSignature, ringSignature);
       els.prologueTraceLabel.textContent = phase === "signal" ? "停发后 · 同一节律" :
         samples ? "静默读数 1 / 2" : "当前接收 · 起搏干扰";
-      els.prologueLiveTrace.textContent = formatWaveform(samples ? ringSignature : noisyTrace);
+      renderWaveform(els.prologueLiveTrace, samples ? ringSignature : noisyTrace, ringSignature);
 
       const views = {
         pulse: ["核心掉线。隔离电容还够起搏一次。", "释放一次起搏", "由隔离电容供电", "heartbeat"],
@@ -221,7 +256,7 @@
           samples ? "第一份读数已记录。已关闭探测发射器，等下一次静默窗口。" : "等待起搏过去，取第一份干净读数。",
           "正在采样", `${samples} / 2 份读数`, "",
         ],
-        signal: ["探测发射器已经关闭，林地下方却仍传回和巨构档案相同的节律。巧合，还是同一种装置？", "去林地追查", "先找供能与勘探材料", "prologueExplore"],
+        signal: ["我停了发射器。山还在回答。三道回声走的路不同，敲树时也会这样吗？", "带上拾振器，进山", "听到两声合鸣后可以换位置", "prologueExplore"],
       };
       const [message, title, detail, action] = views[phase];
       if (els.prologueReadout.textContent !== message) els.prologueReadout.textContent = message;
@@ -281,23 +316,10 @@
       els.environmentDescription.textContent = miningUnlocked
         ? "抵达固定矿井入口后，从每个节点选择左下或右下支路。矿路、产出与掘进进度永久保留。"
         : "初期沿森林地表拾取掉落树枝。成熟树木再生很慢，后续伐木只能作为长期补给。";
-      els.trackEyebrow.textContent = "地表观测";
-      els.trackTitle.textContent = miningUnlocked ? "林间横断带与矿井入口" : "林间横断带";
-      els.track.setAttribute("aria-label", "森林地表");
-      const gridKey = environmentGridKey(state);
-      if (renderSignatures.get(els.track) !== gridKey) {
-        renderSignatures.set(els.track, gridKey);
-        rebuildSurfaceTrack(state);
-      }
-      const treeKey = mineTreeKey(state);
-      if (renderSignatures.get(els.mineTree) !== treeKey) {
-        renderSignatures.set(els.mineTree, treeKey);
-        rebuildMineTree(state);
-      }
-
+      els.trackTitle.textContent = miningUnlocked ? "林道与矿井入口" : "林间小径";
       els.trackPosition.textContent =
         state.world.depth === 0
-          ? `横向 ${state.world.position} · 地表`
+          ? `位置 ${state.world.position} · 朝${state.world.direction === 1 ? "右 →" : "左 ←"}`
           : `矿路 ${formatMinePath(state.world.minePath)} · 深度 ${state.world.depth}`;
       els.moveBtn.disabled =
         state.shutdown ||
@@ -318,6 +340,7 @@
         !Simulation.pickupAvailable(state) ||
         state.resources.energy < SURVIVAL_RULES.pickupEnergy;
       els.pickupBtn.textContent = branchHere ? "拾取树枝" : treeHere ? "伐木" : "搜集";
+      renderSurfaceTrack(state);
       els.burnWoodBtn.disabled =
         state.shutdown ||
         state.clock.paused ||
@@ -325,9 +348,10 @@
         state.resources.energy > RESOURCE_LIMITS.energy - FOREST_RULES.energyPerWood + 0.0001;
       els.burnWoodBtn.textContent =
         `燃烧 ${FOREST_RULES.manualBurnWood} 木材 · +${FOREST_RULES.energyPerWood} 能源`;
-      els.digLeftBtn.hidden = !miningUnlocked;
-      els.digRightBtn.hidden = !miningUnlocked;
-      els.ascendBtn.hidden = !miningUnlocked;
+      const showMine = miningUnlocked && atMineEntrance;
+      els.digLeftBtn.hidden = !showMine;
+      els.digRightBtn.hidden = !showMine;
+      els.ascendBtn.hidden = !showMine;
       const leftProgress = Simulation.mineBranchProgress(state, "L");
       const rightProgress = Simulation.mineBranchProgress(state, "R");
       els.digLeftBtn.disabled =
@@ -342,17 +366,18 @@
         state.world.depth <= 0 ||
         state.resources.energy < MINING_RULES.verticalMoveEnergy;
 
-      els.mineViewport.hidden = !miningUnlocked;
-      if (miningUnlocked) {
+      els.mineViewport.hidden = !showMine;
+      if (showMine) {
+        const treeKey = mineTreeKey(state);
+        if (renderSignatures.get(els.mineTree) !== treeKey) {
+          renderSignatures.set(els.mineTree, treeKey);
+          rebuildMineTree(state);
+        }
         els.minePathReadout.textContent = formatMinePath(state.world.minePath);
         els.mineDepthReadout.textContent = `深度 ${state.world.depth} / ${MINING_RULES.maxDepth}`;
-        const unavailableReason = !atMineEntrance
-          ? "未抵达入口"
-          : state.world.depth >= MINING_RULES.maxDepth
-            ? "深度限制"
-            : null;
-        renderBranchProgress("左下", leftProgress, els.leftMiningTarget, els.leftMiningProgressText, els.leftMiningProgressBar, unavailableReason);
-        renderBranchProgress("右下", rightProgress, els.rightMiningTarget, els.rightMiningProgressText, els.rightMiningProgressBar, unavailableReason);
+        const unavailableReason = state.world.depth >= MINING_RULES.maxDepth ? "深度限制" : null;
+        renderBranchProgress("左下", leftProgress, els.leftMiningTarget, els.leftMiningProgressText, els.leftMiningProgressBar, unavailableReason, state.structures.sensor);
+        renderBranchProgress("右下", rightProgress, els.rightMiningTarget, els.rightMiningProgressText, els.rightMiningProgressBar, unavailableReason, state.structures.sensor);
       }
 
       const atAnomaly =
@@ -371,7 +396,7 @@
       } else if (treeHere) {
         els.environmentHint.textContent =
           `当前位置有成熟树木：伐木可得 ${FOREST_RULES.woodPerTree} 木材，但下一轮再生很慢。`;
-      } else if (Simulation.atBoundary(state)) {
+      } else if (Simulation.atBoundary(state) && !(miningUnlocked && atMineEntrance)) {
         els.environmentHint.textContent = "前方是森林边界，需要先掉头。";
       } else if (miningUnlocked && !atMineEntrance) {
         els.environmentHint.textContent = `矿井入口位于横向 ${TRACK.mineEntrance}。先沿地表抵达入口。`;
@@ -392,6 +417,7 @@
       const controllerIds = ["drive", "pickup"];
       if (miningUnlocked) controllerIds.push("excavator");
       renderControllerCards(els.environmentControllerList, state, status, controllerIds);
+      grove.render(state);
     }
     function renderResearch(state) {
       const research = state.research ?? {
@@ -474,6 +500,23 @@
       const practice = metrics?.practice;
       const practicing = practice?.mode !== "idle";
       const canAct = available && !state.clock.paused && !state.shutdown;
+      const rain = state.inner?.rain;
+      els.rainPreviewLink.hidden = Boolean(rain);
+      els.rainInvite.hidden = !rain;
+      if (rain) {
+        const sealed = rain.phase === "sealed";
+        const blocker = Simulation.rainBlocker(state);
+        els.rainCount.textContent = sealed ? `行雨 ${rain.casts} 次` : "巡界使 · 裴照真";
+        els.openRain.disabled = !canAct;
+        els.openRain.textContent = sealed ? "查看雨谱与掌锣人" : rain.phase === "predict" ? "赴青溪旧坛" : "继续勘验";
+        els.rainBrief.textContent = sealed
+          ? `${rain.keeper === "self" ? "维掌锣，手动行雨" : "乡人掌锣，自动行雨"}。每次消耗 ${global.SilidoxRain.cost} 丹田灵力，林木与树枝再生提前 30 秒。${blocker || "可行雨"}。`
+          : "县城东迁了三十里，祈雨的石坛却留在了原地。碑上只刻着四个字。";
+        els.castRain.hidden = rain.keeper !== "self" || Boolean(rain.step);
+        els.castRain.disabled = Boolean(blocker);
+        els.stopRain.hidden = !rain.step;
+        els.stopRain.disabled = !canAct;
+      }
       els.innerPractice.hidden = !practice || pulseCount < INNER_RULES.manualPulsesRequired;
       if (practice) {
         els.innerPracticeProgress.textContent = practice.marked ? "已凝结道痕" :
@@ -561,7 +604,7 @@
     }
 
 
-    function renderBranchProgress(label, progress, target, text, bar, unavailableReason) {
+    function renderBranchProgress(label, progress, target, text, bar, unavailableReason, sensor) {
       if (unavailableReason || stateAtDepthLimit(progress)) {
         target.textContent = `${label} · ${unavailableReason ?? "不可用"}`;
         text.textContent = "已封锁";
@@ -571,7 +614,8 @@
         text.textContent = "可进入";
         bar.style.width = "100%";
       } else {
-        target.textContent = `${label} · 目标岩层`;
+        const ore = sensor ? Simulation.oreAtPath(progress.path) : 0;
+        target.textContent = `${label} · ${ore ? `矿石 +${ore}` : "目标岩层"}`;
         text.textContent = `${progress.current} / ${progress.required}`;
         bar.style.width = `${progress.ratio * 100}%`;
       }
@@ -581,59 +625,60 @@
       return !progress.open && progress.required === 0;
     }
 
-    function rebuildSurfaceTrack(state) {
-      els.track.replaceChildren();
-      for (let position = 0; position < TRACK.length; position += 1) {
-          const cell = document.createElement("div");
-          cell.className = "track-cell surface-cell";
-          cell.classList.toggle("start", position === TRACK.start);
-          cell.classList.toggle("mine-entrance", position === TRACK.mineEntrance);
+    function renderSurfaceTrack(state) {
+      const { world } = state;
+      const track = els.track;
+      const rain = state.inner?.rain;
+      const flowing = Boolean(rain?.step && state.inner.practice.mode === "support");
+      track.classList.toggle("underground", world.depth > 0);
+      track.classList.toggle("raining", flowing);
+      track.classList.toggle("still", state.shutdown || state.clock.paused);
+      track.style.setProperty("--position", `${(world.position + 0.5) / TRACK.length * 100}%`);
+      track.style.setProperty("--direction", world.direction);
+      if (flowing) {
+        const { stepsPerBeat, forecast, weatherCount } = global.SilidoxRain;
+        const beat = Math.floor((rain.step - 1) / stepsPerBeat);
+        const frame = forecast(rain, rain.casts % weatherCount).frames[beat];
+        track.classList.toggle("holding", frame.action === "hold");
+        const water = frame.action === "hold" ? `蓄云 ${frame.totals.held}`
+          : `旧田 +${frame.flow.old} · 新田 +${frame.flow.new}`;
+        els.trackEyebrow.textContent = `青溪 · 第 ${beat + 1} 拍 · ${water}`;
+      } else {
+        els.trackEyebrow.textContent = world.depth > 0 ? "地表观测" : "点脚下采集 · 点邻格前进或掉头";
+      }
 
-          if (state.world.trees.includes(position)) {
-            const tree = document.createElement("span");
-            tree.className = "tree-marker";
-            tree.title = "成熟树木";
-            cell.appendChild(tree);
-          }
-          if (state.world.branches.includes(position)) {
-            const branch = document.createElement("span");
-            branch.className = "branch-marker";
-            branch.textContent = "枝";
-            branch.title = "掉落树枝";
-            cell.appendChild(branch);
-          }
-          if (position === TRACK.mineEntrance && state.unlocks.mining) {
-            const entrance = document.createElement("span");
-            entrance.className = "mine-entrance-marker";
-            entrance.textContent = "矿";
-            entrance.title = "分支矿井入口";
-            cell.appendChild(entrance);
-          }
-          if (state.world.position === position && state.world.depth === 0) {
-            const robot = document.createElement("span");
-            robot.className = "robot-marker";
-            robot.textContent = state.world.direction > 0 ? "›" : "‹";
-            robot.title = "机体当前位置";
-            cell.appendChild(robot);
-          }
-          const index = document.createElement("small");
-          index.className = "track-index";
-          index.textContent = String(position);
-          cell.appendChild(index);
-          els.track.appendChild(cell);
+      for (let pos = 0; pos < TRACK.length; pos++) {
+        let cell = track.children[pos];
+        if (!cell) {
+          cell = document.createElement("button");
+          cell.className = "track-cell";
+          cell.innerHTML = `<small>${pos}</small><span></span>`;
+          track.appendChild(cell);
+        }
+        const tree = TRACK.trees.includes(pos);
+        const seconds = Math.ceil(((tree ? world.treeRespawn : world.branchRespawn)[pos] ?? 0) / 1000);
+        const resource = tree ? "成木" : "落枝";
+        const label = seconds ? `${seconds}s` : resource;
+        const delta = pos - world.position;
+        const current = !delta && !world.depth;
+        const mine = state.unlocks.mining && pos === TRACK.mineEntrance;
+        const action = current ? "pickup" : delta === world.direction ? "move" : "reverse";
+        const control = els[action + "Btn"];
+        cell.disabled = world.depth > 0 || Math.abs(delta) > 1 || control.disabled;
+        cell.dataset.surfaceAction = action;
+        cell.classList.toggle("here", current);
+        cell.classList.toggle("growing", seconds > 0);
+        cell.classList.toggle("timber", tree);
+        cell.classList.toggle("entrance", mine);
+        if (cell.lastChild.textContent !== label) cell.lastChild.textContent = label;
+        const location = `${pos} · ${resource}${seconds ? `还需 ${seconds} 秒` : ""}${mine ? " · 矿井入口" : ""}`;
+        cell.title = cell.disabled ? location : `${location} · ${control.textContent}`;
+        cell.setAttribute("aria-label", cell.title);
       }
     }
 
     function rebuildMineTree(state) {
       els.mineTree.replaceChildren();
-      const atEntrance = state.world.depth > 0 || state.world.position === TRACK.mineEntrance;
-      if (!atEntrance) {
-        const empty = document.createElement("p");
-        empty.className = "mine-tree-empty";
-        empty.textContent = `前往横向 ${TRACK.mineEntrance} 以查看矿路。`;
-        els.mineTree.appendChild(empty);
-        return;
-      }
       const rootPath = state.world.minePath ?? "";
       const visible = new Set(Simulation.visibleMineNodes(state));
       els.mineTree.style.setProperty(
@@ -679,24 +724,10 @@
       return `入口 / ${path.split("").map((branch) => (branch === "L" ? "左" : "右")).join(" / ")}`;
     }
 
-    function environmentGridKey(state) {
-      const world = state.world;
-      return [
-        state.unlocks.mining,
-        world.position,
-        world.depth,
-        world.direction,
-        world.trees.join(","),
-        world.branches.join(","),
-      ].join("|");
-    }
-
     function mineTreeKey(state) {
       return [
-        state.world.position,
         state.world.minePath ?? "surface",
         state.world.mineNodes.join(","),
-        JSON.stringify(state.world.mineProgress),
         state.anomaly.revealed,
       ].join("|");
     }
@@ -1099,11 +1130,14 @@
       bodyControllerList: byId("bodyControllerList"),
       regularBodyGrid: byId("regularBodyGrid"),
       prologueConsole: byId("prologueConsole"),
+      prologueTitle: byId("prologueTitle"),
+      prologueBoot: byId("prologueBoot"),
       prologueReadout: byId("prologueReadout"),
       prologuePower: byId("prologuePower"),
       prologueCorePower: byId("prologueCorePower"),
       prologueSensorPower: byId("prologueSensorPower"),
       prologueTraces: byId("prologueTraces"),
+      landingSites: byId("landingSites"),
       prologueArchiveTrace: byId("prologueArchiveTrace"),
       prologueTraceLabel: byId("prologueTraceLabel"),
       prologueLiveTrace: byId("prologueLiveTrace"),
@@ -1144,6 +1178,13 @@
       researchObservationList: byId("researchObservationList"),
       innerPulseBtn: byId("innerPulseBtn"),
       innerPractice: byId("innerPractice"),
+      rainInvite: byId("rainInvite"),
+      rainPreviewLink: byId("rainPreviewLink"),
+      rainCount: byId("rainCount"),
+      rainBrief: byId("rainBrief"),
+      openRain: byId("openRain"),
+      castRain: byId("castRain"),
+      stopRain: byId("stopRain"),
       innerPracticeProgress: byId("innerPracticeProgress"),
       buildInnerBuffer: byId("buildInnerBuffer"),
       setInnerFeedback: byId("setInnerFeedback"),

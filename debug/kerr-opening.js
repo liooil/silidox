@@ -10,12 +10,14 @@
   let statusFrame = 0;
   let pixelCheckRunning = false;
   const opening = Opening.create({
+    cinematicLayout: true,
     getState: () => state,
     onStart() {
       state.clock.paused = true;
       watchStatus();
     },
     onComplete() {
+      document.body.classList.remove("playing-film");
       state.origin.openingViewed = true;
       state.origin.openingCompletedAtMs = Date.now();
       state.clock.paused = false;
@@ -46,15 +48,16 @@
       progress: 1,
       speed: 1,
       tracer: false,
-      sourceMode: "stars",
+      sourceMode: "grid",
     });
     watchStatus();
   }
 
   function playFormalOpening() {
     state = createDebugState();
+    document.body.classList.add("playing-film");
     opening.setDebugPlayback({ enabled: false, tracer: false, sourceMode: "stars" });
-    opening.play();
+    opening.play({ sound: true });
     els.diagnosticOutput.textContent = "正式开场时间线。";
     watchStatus();
   }
@@ -99,15 +102,19 @@
   }
 
   function selectSource(event) {
+    const sourceMode = event.currentTarget.dataset.debugSource;
     opening.setDebugPlayback({
       enabled: true,
-      sourceMode: event.currentTarget.dataset.debugSource,
+      paused: true,
+      sourceMode,
     });
+    els.diagnosticOutput.textContent = sourceMode === "grid" ? "诊断源平面。" : "程序化星空。";
   }
 
   function inspectionState() {
     const playback = opening.getDebugPlayback();
-    if (playback?.enabled) return playback;
+    if (!playback.active) opening.play();
+    if (playback.enabled) return opening.getDebugPlayback();
     return opening.setDebugPlayback({
       enabled: true,
       paused: true,
@@ -135,14 +142,27 @@
     els.diagnosticOutput.textContent = "读取 GPU 帧缓冲...";
     let previous = null;
     try {
-      await waitForRenderer();
       previous = inspectionState();
-      opening.setDebugPlayback({ enabled: true, paused: true });
-      const first = await opening.readDiagnosticPixels();
-      opening.setDebugPlayback({ timeSeconds: previous.timeSeconds + 0.5 });
-      const second = await opening.readDiagnosticPixels();
-      const metrics = analyzeFrames(first, second);
+      await waitForRenderer();
+      const sharedPlayback = {
+        enabled: true,
+        paused: true,
+        timeSeconds: previous.timeSeconds,
+        progress: previous.progress,
+        tracer: previous.tracer,
+      };
+      const gridFrame = await readFrame({ ...sharedPlayback, sourceMode: "grid" });
+      const starFrame = await readFrame({ ...sharedPlayback, sourceMode: "stars" });
+      const currentFrame = previous.sourceMode === "grid" ? gridFrame : starFrame;
+      const laterFrame = await readFrame({
+        ...sharedPlayback,
+        timeSeconds: previous.timeSeconds + 0.5,
+        sourceMode: previous.sourceMode,
+      });
+      const metrics = analyzeFrames(currentFrame, laterFrame);
+      const sourceDifference = analyzeFrames(gridFrame, starFrame).frameDelta;
       els.diagnosticOutput.textContent = [
+        `源差 ${formatPercent(sourceDifference)}`,
         `非黑 ${formatPercent(metrics.nonBlack)}`,
         `阴影亮度 ${formatPercent(metrics.shadowLuminance)}`,
         `Δ0.5s ${formatPercent(metrics.frameDelta)}`,
@@ -154,6 +174,12 @@
       pixelCheckRunning = false;
       els.pixelCheckBtn.disabled = false;
     }
+  }
+
+  async function readFrame(playback) {
+    opening.setDebugPlayback(playback);
+    await waitAnimationFrames(1);
+    return opening.readDiagnosticPixels();
   }
 
   async function waitForRenderer(timeoutMs = 5000) {
@@ -192,8 +218,8 @@
 
     const sampleStep = 8;
     const minDimension = Math.min(first.width, first.height);
-    const centerX = first.width / 2 + minDimension * 0.05;
-    const centerY = first.height / 2 - minDimension * 0.075;
+    const centerX = first.width / 2;
+    const centerY = first.height / 2;
     const shadowRadius = minDimension * 0.080;
     const sceneRadius = minDimension * 0.46;
     let samples = 0;
@@ -268,7 +294,9 @@
       button.classList.toggle("active", Number(button.dataset.debugSpeed) === playback.speed);
     });
     els.sourceButtons.forEach((button) => {
-      button.classList.toggle("active", button.dataset.debugSource === playback.sourceMode);
+      const active = button.dataset.debugSource === playback.sourceMode;
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-pressed", String(active));
     });
   }
 

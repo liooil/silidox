@@ -16,6 +16,7 @@
     SURVIVAL_RULES,
     TRACK,
   } = global.SilidoxData;
+  const Grove = global.SilidoxGrove;
 
   function createState(legacyArchive = null) {
     return {
@@ -29,6 +30,7 @@
         savedAt: 0,
       },
       resources: { ...STARTING_RESOURCES },
+      grove: Grove.create(),
       unlocks: {
         body: true,
         environment: false,
@@ -82,6 +84,7 @@
         branchRespawn: {},
         minePath: null,
         mineNodes: [],
+        oreSurveyVersion: 1,
         mineProgress: {},
       },
       anomaly: {
@@ -153,6 +156,7 @@
     }
 
     const base = createState(value.legacyArchive ?? legacyArchive);
+    base.grove = Grove.normalize(value.grove);
     base.origin = normalizeOriginState(value.origin);
     base.stage = typeof value.stage === "string" ? value.stage : base.stage;
     base.clock.elapsedMs = finite(value.clock?.elapsedMs, 0, Number.MAX_SAFE_INTEGER);
@@ -244,8 +248,12 @@
     }
     base.world.treeRespawn = {};
     if (value.world?.treeRespawn && typeof value.world.treeRespawn === "object") {
+      const initial = initialTreeRespawn();
       for (const position of TRACK.trees) {
-        const remaining = Number(value.world.treeRespawn[position]);
+        if (base.world.trees.includes(position)) continue;
+        // A missing growth step in older builds serialized NaN as null.
+        const timer = value.world.treeRespawn[position];
+        const remaining = timer === null || Number.isNaN(timer) ? initial[position] : Number(timer);
         if (Number.isFinite(remaining)) {
           base.world.treeRespawn[position] = Math.max(
             0,
@@ -351,7 +359,25 @@
         );
     }
 
+    // Original maps awarded ore only at depth two and at the anomaly.
+    // Reconcile completed digs once. Elapsed wall time plays no role.
+    if (value.world?.oreSurveyVersion == null) {
+      let recovered = 0;
+      for (const path of base.world.mineNodes) {
+        if (path.length <= MINING_RULES.guaranteedOreDepth || path === TRACK.anomalyPath) continue;
+        const ore = oreAtPath(path);
+        if (!ore) continue;
+        recovered += ore;
+        base.milestones.orePickups++;
+      }
+      if (recovered) {
+        const before = base.resources.ore;
+        addResource(base, "ore", recovered);
+        log(base, "good", `复核已掘矿路，回收漏计矿石 ${base.resources.ore - before}。`);
+      }
+    }
     base.prologue = normalizePrologue(value.prologue, base);
+    if (base.unlocks.environment && woodGathered(base)) base.grove.active = true;
     applyDerivedUnlocks(base);
     return base;
   }
@@ -387,7 +413,7 @@
     return !state.unlocks.environment && state.prologue.phase !== "done";
   }
 
-  function prologueAction(state, action) {
+  function prologueAction(state, action, payload) {
     const p = state.prologue;
     if (!inPrologue(state) || state.clock.paused || state.shutdown) return false;
     if (action === "heartbeat" && p.phase === "pulse") {
@@ -414,6 +440,8 @@
       return true;
     }
     if (action === "prologueExplore" && p.phase === "signal") {
+      if (payload != null && ![4, 6, 8].includes(payload)) return false;
+      state.grove.receiver = payload ?? 8;
       p.phase = "done";
       p.route = "core";
       state.unlocks.environment = true;
@@ -544,6 +572,7 @@
       lastEventCount: 0,
       observations: [],
       practice: createPractice(),
+      rain: null,
       kernel: kernel.createInnerState(),
     };
   }
@@ -552,6 +581,7 @@
     if (!value || typeof value !== "object") return null;
     const kernel = global.SilidoxInnerLandscape;
     if (!kernel?.normalizeInnerState) return null;
+    const practice = normalizePractice(value.practice);
     return {
       version: 1,
       active: Boolean(value.active) && finite(value.pulseMs, 0, INNER_RULES.pulseDurationMs) > 0,
@@ -561,7 +591,8 @@
       ),
       lastEventCount: Math.floor(finite(value.lastEventCount, 0, 999999)),
       observations: normalizeInnerObservations(value.observations),
-      practice: normalizePractice(value.practice),
+      practice,
+      rain: practice.marked ? global.SilidoxRain.normalize(value.rain) : null,
       kernel: kernel.normalizeInnerState(value.kernel),
     };
   }
@@ -610,7 +641,13 @@
 
     advanceWoodGenerator(state, boundedDelta);
 
-    advanceJob(state, boundedDelta);
+    Grove.advance(state, boundedDelta);
+    let jobTime = boundedDelta;
+    if (state.job && state.grove.on.gear && state.grove.bank >= 4 * boundedDelta / 1000) {
+      state.grove.bank -= 4 * boundedDelta / 1000;
+      jobTime *= 4;
+    }
+    advanceJob(state, jobTime);
     advanceControllers(state, boundedDelta, evaluateProgram);
     advanceBranches(state, boundedDelta);
     advanceTrees(state, boundedDelta);
@@ -633,6 +670,7 @@
   }
 
   function enterShutdown(state) {
+    Grove.endTest(state.grove, "机体停机。");
     state.resources.core = 0;
     state.shutdown = true;
     stopPractice(state.inner?.practice, "机体停机，周天已停止。");
@@ -780,18 +818,37 @@
     if (action === "completeOpening") return completeOpening(state);
     if (action === "emergencyPulse") return emergencyPulse(state);
     if (state.shutdown) return false;
-    if (inPrologue(state)) return prologueAction(state, action);
+    if (inPrologue(state)) return prologueAction(state, action, payload);
+    if (action === "grove") return Grove.command(state, payload);
 
     if (action === "heartbeat") return manualHeartbeat(state);
     if (action === "move") return move(state, "manual");
     if (action === "reverse") return reverse(state, "manual");
     if (action === "pickup") return pickup(state, "manual");
-    if (action === "digLeft") return digBranch(state, "L", "manual");
-    if (action === "digRight") return digBranch(state, "R", "manual");
+    if (action === "digLeft" || action === "digRight") {
+      return manualDig(state, action === "digLeft" ? "L" : "R");
+    }
     if (action === "digDown") return digBranch(state, "L", "manual");
     if (action === "ascend") return ascend(state, "manual");
     if (action === "burnWood") return burnWood(state);
     if (action === "innerPulse") return innerPulse(state);
+    if (action === "rain") {
+      if (state.clock.paused || !state.unlocks.inner || !state.inner?.practice.marked) return false;
+      const rain = state.inner.rain;
+      if (payload?.type === "cast") return rain?.keeper === "self" && startRain(state);
+      if (payload?.type === "stop" && rain?.step) {
+        rain.step = 0;
+        log(state, "info", `${rain.keeper === "village" ? "乡人" : "维"}鸣锣止雨。本次不催生林木，已用灵力不返还。`);
+        return true;
+      }
+      if (!global.SilidoxRain.act(rain, payload)) return false;
+      if (payload.type === "entrust" || payload.type === "changeKeeper") {
+        log(state, "good", rain.keeper === "village"
+          ? "止雨锣已交给乡人。零式将按林地需要自动行雨。"
+          : "止雨锣留在机体上。行雨须由维亲自启动。");
+      }
+      return true;
+    }
     if (action === "buildInnerBuffer" || action === "setInnerFeedback" ||
         action === "startInnerPractice" || action === "stopInnerPractice") {
       return practiceAction(state, action);
@@ -908,6 +965,7 @@
     state.world.branchRespawn[state.world.position] = FOREST_RULES.branchRespawnMs;
     addResource(state, "wood", FOREST_RULES.woodPerBranch);
     state.milestones.branchPickups += 1;
+    Grove.disturb(state, state.world.position, false);
     recordPickup(state);
     if (source === "manual") {
       log(
@@ -927,6 +985,7 @@
     state.world.treeRespawn[state.world.position] = FOREST_RULES.treeRespawnMs;
     addResource(state, "wood", FOREST_RULES.woodPerTree);
     state.milestones.chops += 1;
+    Grove.disturb(state, state.world.position, true);
     recordPickup(state);
     if (source === "manual") {
       log(
@@ -953,6 +1012,16 @@
     if (right && !state.world.mineNodes.includes(right)) return digBranch(state, "R", "preset");
     if (state.world.depth > 0) return ascend(state, "preset");
     return false;
+  }
+
+  function manualDig(state, branch) {
+    const progress = mineBranchProgress(state, branch);
+    if (!progress.open && progress.required - progress.current > 1 &&
+        state.grove.on.drill && state.grove.bank >= 12 && canDigBranch(state, branch)) {
+      state.grove.bank -= 12;
+      state.world.mineProgress[progress.path] = Math.min(progress.current + 2, progress.required - 1);
+    }
+    return digBranch(state, branch, "manual");
   }
 
   function digBranch(state, branch, source) {
@@ -1408,7 +1477,10 @@
       hash ^= character.charCodeAt(0);
       hash = Math.imul(hash, 16777619);
     }
-    return hash >>> 0;
+    // L and R are both even. FNV's low bit stays odd on every path, so
+    // taking the residue modulo four directly makes all deep ore vanish.
+    hash = Math.imul(hash ^ (hash >>> 16), 0x85ebca6b);
+    return (hash ^ (hash >>> 13)) >>> 0;
   }
 
   function oreAtPath(path) {
@@ -1592,6 +1664,7 @@
           break;
         }
         p.marked = true;
+        runtime.rain = global.SilidoxRain.create();
         p.mode = "support";
         p.status = "《无根吐纳法·零式》已形成道痕，转入自主周天。";
         log(state, "good", p.status);
@@ -1600,8 +1673,60 @@
         const restored = spirit / INNER_RULES.spiritPerCore;
         addResource(state, "core", restored);
         p.supported += restored;
+        advanceRain(state, kernel);
       }
     }
+  }
+
+  function rainBlocker(state) {
+    const rain = state.inner?.rain;
+    if (rain?.phase !== "sealed") return "雨谱尚未刻录";
+    if (state.shutdown || state.clock.paused) return "等待机体运行";
+    if (state.inner.practice.mode !== "support") return "请先启用道痕";
+    const { stepsPerBeat, cost, durationSteps } = global.SilidoxRain;
+    if (rain.step) return `行雨中 · 第 ${Math.ceil(rain.step / stepsPerBeat)} / 8 拍`;
+    if (rain.cooldownMs > 0) return `回气还需 ${Math.ceil(rain.cooldownMs / 1000)} 秒`;
+    if (state.world.branches.length === TRACK.branches.length &&
+        state.world.trees.length === TRACK.trees.length) return "林地已长满";
+    const reserve = SURVIVAL_RULES.coreDecayPerSecond * durationSteps * STEP_MS / 1000
+      * INNER_RULES.supportFraction * INNER_RULES.spiritPerCore;
+    if (state.inner.kernel.nodes.dantian.pressure < cost + reserve) return "丹田蓄灵中";
+    return "";
+  }
+
+  function startRain(state) {
+    if (rainBlocker(state)) return false;
+    const rain = state.inner.rain;
+    rain.step = 1;
+    rain.cooldownMs = global.SilidoxRain.periodMs;
+    return true;
+  }
+
+  function advanceRain(state, kernel) {
+    const rain = state.inner.rain;
+    if (rain?.phase !== "sealed") return;
+    const { cost, periodMs, weatherCount, forecast, stepsPerBeat, durationSteps } = global.SilidoxRain;
+    rain.cooldownMs = Math.max(0, rain.cooldownMs - STEP_MS);
+    if (rain.keeper === "village" && !rain.step && !rain.cooldownMs) startRain(state);
+    if (!rain.step) return;
+
+    // A single 12-unit draw trips the reservoir's oscillation protection.
+    // Instead the original eight pulses meter actual demand, after core support.
+    const run = forecast(rain, rain.casts % weatherCount);
+    const beat = Math.floor((rain.step - 1) / stepsPerBeat);
+    const demand = run.frames[beat].amount / stepsPerBeat;
+    if (!run.ok || state.inner.kernel.nodes.dantian.pressure < demand) {
+      rain.step = 0;
+      log(state, "warn", "行雨中断。检查雨谱和丹田余量。");
+      return;
+    }
+    kernel.drawRefined(state.inner.kernel, demand);
+    if (++rain.step <= durationSteps) return;
+    rain.step = 0;
+    advanceTrees(state, periodMs);
+    advanceBranches(state, periodMs);
+    rain.casts++;
+    log(state, "good", `青溪行雨第 ${rain.casts} 次。丹田消耗 ${cost}，林地再生提前 ${periodMs / 1000} 秒。`);
   }
 
   function advanceInner(state, deltaMs) {
@@ -1705,6 +1830,16 @@
     if (!state.structures.processor) {
       return "搭建部件加工台，把矿石加工成标准部件。";
     }
+    if (state.job) return `工坊正在${JOBS[state.job.id].name}。`;
+    const nextCost = !state.research.completed ? JOBS.anomalyResearch.cost.amount
+      : !state.structures.lingchu ? JOBS.lingchu.cost.amount
+      : !state.inner?.practice.buffer && state.inner?.manualPulses >= INNER_RULES.manualPulsesRequired
+        ? INNER_RULES.bufferParts : 0;
+    const missingOre = (nextCost - state.resources.parts) * INDUSTRY_RULES.processorRecipeOre -
+      state.resources.ore;
+    if (missingOre > 0) {
+      return `还缺 ${missingOre} 矿石。去环境查看两侧岩层，传感器会标出含矿支路。`;
+    }
     if (!state.research.completed) {
       return state.industry.batches < 1
         ? "让加工台完成第一批标准部件，再整理残阵的异常响应模型。"
@@ -1716,7 +1851,13 @@
     if ((state.inner?.manualPulses ?? 0) < INNER_RULES.manualPulsesRequired) {
       return `释放三次低功率引灵脉冲，记录灵触响应 ${state.inner?.manualPulses ?? 0}/${INNER_RULES.manualPulsesRequired}。`;
     }
-    if (state.inner?.practice.marked) return "零式已成。让道痕维持周天，观察核心负荷变化。";
+    if (state.inner?.practice.marked) {
+      if (state.inner.rain?.phase !== "sealed") return "零式已成。前往内景，赴青溪旧坛，与裴照真勘验一场雨。";
+      if (state.inner.practice.mode !== "support") return "启用零式道痕，为青溪雨谱供灵。";
+      return state.inner.rain.keeper === "village"
+        ? "乡人掌锣。林地缺水时，道痕会自动行雨。"
+        : "维掌锣。在内景发动雨谱，加快林地再生。";
+    }
     return "在内景试运行周天，用工坊部件制作缓冲件，并验证限压反馈。";
   }
 
@@ -1773,6 +1914,7 @@
     jobProgress,
     objective,
     innerMetrics,
+    rainBlocker,
     stageProgress,
     inPrologue,
     atBoundary,

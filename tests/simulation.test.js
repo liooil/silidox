@@ -2,7 +2,9 @@ const assert = require("node:assert/strict");
 const { test } = require("bun:test");
 
 require("../src/data.js");
+require("../src/grove.js");
 require("../src/inner-landscape.js");
+require("../src/rain.js");
 require("../src/simulation.js");
 require("../src/ladder-editor.js");
 require("../src/automation-plan.js");
@@ -113,6 +115,59 @@ function reachConfirmedAnomaly(state, budget = null) {
   assert.equal(state.anomaly.confirmed, true);
 }
 
+test("deep ore is available at every depth and previously missed veins are credited only once", () => {
+  for (let depth = 3; depth <= Data.MINING_RULES.maxDepth; depth++) {
+    let count = 0;
+    for (let n = 0; n < 2 ** depth; n++) {
+      const path = n.toString(2).padStart(depth, "0").replaceAll("0", "L").replaceAll("1", "R");
+      if (path !== Data.TRACK.anomalyPath && Simulation.oreAtPath(path)) count++;
+    }
+    assert.ok(count > 0 && count < 2 ** depth, `unexpected ore distribution at depth ${depth}`);
+  }
+  const legacy = Simulation.createState();
+  legacy.world.mineNodes = ["LLLL", "LLLR", "RLRR"];
+  legacy.resources.ore = 8;
+  delete legacy.world.oreSurveyVersion;
+  const migrated = Simulation.normalizeState(legacy);
+  assert.equal(migrated.resources.ore, 12);
+  assert.equal(migrated.milestones.orePickups, 2);
+  const reloaded = Simulation.normalizeState(JSON.parse(JSON.stringify(migrated)));
+  assert.deepEqual(reloaded.world, migrated.world);
+  assert.deepEqual(reloaded.resources, migrated.resources);
+  assert.deepEqual(reloaded.milestones, migrated.milestones);
+});
+
+test("a fresh machine reaches Qingxi using only collected resources and the preset heartbeat", () => {
+  const game = Simulation.createState();
+  reachConfirmedAnomaly(game);
+  digOneLayer(game, "R");
+  ascendToSurface(game);
+  for (const dir of "LLLR") digOneLayer(game, dir);
+  assert.equal(game.resources.ore, 14);
+  ascendToSurface(game);
+  advanceFor(game, 26000);
+  for (const pos of [7, 6, 5, 4]) {
+    moveTo(game, pos);
+    performCheckedAction(game, null, "pickup");
+  }
+  startAndFinish(game, "processor");
+  advanceFor(game, Data.INDUSTRY_RULES.processorCycleMs);
+  startAndFinish(game, "anomalyResearch");
+  startAndFinish(game, "lingchu");
+  assert.equal(game.resources.parts, Data.INNER_RULES.bufferParts);
+  for (let k = 0; k < Data.INNER_RULES.manualPulsesRequired; k++) {
+    performCheckedAction(game, null, "innerPulse");
+    advanceFor(game, Data.INNER_RULES.pulseDurationMs);
+  }
+  for (const action of ["buildInnerBuffer", "setInnerFeedback", "startInnerPractice"]) {
+    performCheckedAction(game, null, action);
+  }
+  advanceFor(game, Data.INNER_RULES.cycleMs * Data.INNER_RULES.stableCyclesRequired);
+  assert.equal(game.inner.practice.marked, true);
+  assert.equal(game.inner.rain.phase, "predict");
+  assert.equal(game.milestones.shutdowns, 0);
+});
+
 function testOpeningRouteBudget() {
   const state = Simulation.createState();
   const budget = { actions: 0 };
@@ -206,6 +261,24 @@ function testOpeningOriginPersistence() {
   );
 }
 
+test("initial trees mature at 180, 240 and 300 active seconds even after a legacy null timer", () => {
+  const state = Simulation.createState();
+  completePrologue(state);
+  const timers = { 2: 180000, 5: 240000, 7: 300000 };
+  assert.deepEqual(state.world.treeRespawn, timers);
+  state.world.treeRespawn = { 2: null, 5: null, 7: null };
+  const game = Simulation.normalizeState(state);
+  assert.deepEqual(game.world.treeRespawn, timers);
+  for (let minute = 1; minute <= 5; minute++) {
+    game.resources.core = 100;
+    advanceFor(game, 60000 - Data.STEP_MS);
+    assert.equal(game.world.trees.length, Math.max(0, minute - 3));
+    advanceFor(game, Data.STEP_MS);
+    assert.deepEqual(game.world.trees, Data.TRACK.trees.slice(0, Math.max(0, minute - 2)));
+  }
+  assert.deepEqual(game.world.treeRespawn, {});
+});
+
 function testForestFuelLoop() {
   const state = Simulation.createState();
   completePrologue(state);
@@ -219,8 +292,12 @@ function testForestFuelLoop() {
   assert.equal(Data.FOREST_MODEL.branchWoodPerMinute, 24);
   assert.equal(Data.FOREST_MODEL.maxGeneratorWoodPerMinute, 3.75);
   assert.equal(Data.FOREST_MODEL.branchSupplyToGeneratorRatio, 6.4);
-  assert.equal(Data.FOREST_MODEL.initialSweepEnergy, 10);
-  assert.equal(Data.FOREST_MODEL.initialEnergyAfterSweep, 20);
+  assert.equal(Data.FOREST_MODEL.initialSweepEnergy, 7);
+  assert.equal(Data.FOREST_MODEL.initialEnergyAfterSweep, 23);
+  const sweep = Simulation.createState();
+  completePrologue(sweep);
+  pickupAllBranches(sweep);
+  assert.equal(sweep.resources.energy, Data.FOREST_MODEL.initialEnergyAfterSweep);
 
   moveTo(state, Data.TRACK.branches[1]);
   assert.equal(Simulation.performAction(state, "pickup"), true);

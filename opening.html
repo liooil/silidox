@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>克尔黑洞取能环 · 硅基问道</title>
+    <link rel="stylesheet" href="./styles.css">
+    <style>
+      body { background: #000; }
+      main {
+        display: grid;
+        align-content: end;
+        justify-items: start;
+        min-height: 100vh;
+        min-height: 100dvh;
+        padding: 9vh 7vw;
+        background: linear-gradient(transparent 34%, #000d 92%),
+          url("./assets/kerr-convoy.jpg") 36% 40% / cover;
+      }
+      main[data-ended] {
+        background: linear-gradient(transparent 26%, #000e 96%),
+          url("./assets/awakening.png") 76% center / cover;
+      }
+      h1 { font: 500 clamp(27px, 4.6vw, 88px) / 1.1 var(--font-ui); letter-spacing: 0.13em; margin: 14px 0 33px; }
+      p { margin: 0; color: #bad8e8; font: 13px var(--font-mono); letter-spacing: 0.18em; }
+      a { color: #dce9f1; text-decoration: none; margin-left: 22px; }
+      a:hover { text-decoration: underline; }
+      #play { border: none; padding: 0 24px; min-height: 46px; border-radius: 2px; background: #e5f3fa; color: #0a1822; }
+      #play:hover { background: #a4d6eb; }
+    </style>
+  </head>
+  <body>
+    <main id="poster">
+      <p id="chapter">硅基问道　／　序幕　·　22 秒</p>
+      <h1>克尔黑洞取能环</h1>
+      <div>
+        <button id="play" type="button">有声播放　▶</button>
+        <a href="./index.html">返回正篇 ↗</a>
+      </div>
+    </main>
+    <script src="./src/data.js"></script>
+    <script src="./src/renderer/kerr/grid-background.js"></script>
+    <script src="./src/renderer/kerr/voyage.js"></script>
+    <script src="./src/renderer/kerr/kerr-lens.js"></script>
+    <script src="./src/renderer/kerr/ring-direct.js"></script>
+    <script src="./src/renderer/kerr/energy-flow.js"></script>
+    <script src="./src/renderer/kerr/post-process.js"></script>
+    <script src="./src/renderer/kerr/kerr-scene.js"></script>
+    <script src="./src/kerr-score.js"></script>
+    <script src="./src/opening-kerr.js"></script>
+    <script src="./src/opening-preview.js"></script>
+  </body>
+</html>

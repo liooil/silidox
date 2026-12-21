@@ -12,7 +12,7 @@
       { shaderLocation: 1, offset: 16, format: "float32x4" },
     ],
   };
-  const UNIFORM_FLOATS = 16;
+  const UNIFORM_FLOATS = 24;
   const MAX_PIXEL_RATIO = 2;
 
   class KerrSceneRenderer {
@@ -33,7 +33,7 @@
       this.sourceTexture = null;
       this.sourceMode = "";
       this.postBindGroup = null;
-      this.bloomBindGroup = null;
+      this.glowInputs = [];
 
       this.uniformBuffer = device.createBuffer({
         label: "silidox-kerr-scene-uniforms",
@@ -59,15 +59,17 @@
       device.queue.writeBuffer(this.foregroundBuffer, 0, this.foregroundData);
       const nearDeck = namespace.createRingDeckInstances("near");
       const farDeck = namespace.createRingDeckInstances("far");
-      this.nearDeckCount = nearDeck.byteLength / PART_STRIDE;
+      const fleet = namespace.createConvoy();
+      this.nearDeckCount = (nearDeck.byteLength + fleet.byteLength) / PART_STRIDE;
       this.farDeckCount = farDeck.byteLength / PART_STRIDE;
       this.deckBuffer = device.createBuffer({
         label: "silidox-kerr-deck-parts",
-        size: nearDeck.byteLength + farDeck.byteLength,
+        size: nearDeck.byteLength + fleet.byteLength + farDeck.byteLength,
         usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
       });
       device.queue.writeBuffer(this.deckBuffer, 0, nearDeck);
-      device.queue.writeBuffer(this.deckBuffer, nearDeck.byteLength, farDeck);
+      device.queue.writeBuffer(this.deckBuffer, nearDeck.byteLength, fleet);
+      device.queue.writeBuffer(this.deckBuffer, nearDeck.byteLength + fleet.byteLength, farDeck);
       this.linearSampler = device.createSampler({
         label: "silidox-kerr-linear-sampler",
         magFilter: "linear",
@@ -227,7 +229,7 @@
       });
       this.deckBindGroup = this.device.createBindGroup({
         layout: this.deckPipeline.getBindGroupLayout(0),
-        entries: [uniformEntry],
+        entries: [uniformEntry, { binding: 1, resource: { buffer: this.segmentBuffer } }],
       });
       this.ringBindGroup = this.device.createBindGroup({
         layout: this.ringPipeline.getBindGroupLayout(0),
@@ -315,9 +317,14 @@
         format: "rgba8unorm",
         usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT,
       });
-      this.device.queue.copyExternalImageToTexture(
-        { source: this.sourceCanvas },
+      const sourceContext = this.sourceCanvas.getContext("2d");
+      if (!sourceContext) throw new Error("Kerr source texture requires a 2D canvas context");
+      const sourcePixels = sourceContext.getImageData(0, 0, width, height);
+      // Detached Canvas2D surfaces are not copied reliably by every Edge WebGPU backend.
+      this.device.queue.writeTexture(
         { texture: this.sourceTexture },
+        sourcePixels.data,
+        { bytesPerRow: width * 4, rowsPerImage: height },
         { width, height },
       );
       this.hdrTexture = this.device.createTexture({
@@ -326,9 +333,11 @@
         format: HDR_FORMAT,
         usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
       });
+      const levels = Math.min(5, Math.max(1,Math.floor(Math.log2(Math.max(width,height)))));
       this.bloomTexture = this.device.createTexture({
+        mipLevelCount: levels,
         label: "silidox-kerr-bloom",
-        size: [Math.max(1, Math.ceil(width / 2)), Math.max(1, Math.ceil(height / 2))],
+        size: [Math.max(1, Math.floor(width / 2)), Math.max(1, Math.floor(height / 2))],
         format: HDR_FORMAT,
         usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
       });
@@ -349,16 +358,19 @@
           { binding: 3, resource: (this.farDeckTexture || this.sourceTexture).createView() },
         ],
       });
-      this.bloomBindGroup = this.device.createBindGroup({
+      this.glowLevels = Array.from({ length: levels }, (_,i) =>
+        this.bloomTexture.createView({ baseMipLevel:i, mipLevelCount:1 }));
+      this.glowInputs = this.glowLevels.map((_,i) => this.device.createBindGroup({
         layout: this.bloomPipeline.getBindGroupLayout(0),
         entries: [
-          { binding: 0, resource: this.hdrTexture.createView() },
+          { binding: 0, resource: i ? this.glowLevels[i-1] : this.hdrTexture.createView() },
           { binding: 1, resource: this.linearSampler },
         ],
-      });
+      }));
       this.postBindGroup = this.device.createBindGroup({
         layout: this.compositePipeline.getBindGroupLayout(0),
         entries: [
+          { binding: 3, resource: { buffer: this.uniformBuffer } },
           { binding: 0, resource: this.hdrTexture.createView() },
           { binding: 1, resource: this.bloomTexture.createView() },
           { binding: 2, resource: this.linearSampler },
@@ -384,9 +396,10 @@
     render(timeSeconds, progress, diagnostics = {}) {
       const cinematic = Boolean(diagnostics.cinematic);
       this.resize(diagnostics.sourceMode, cinematic);
-      const portrait = this.canvas.width < this.canvas.height;
+
       const construction = Math.min(1, Math.max(0, progress));
-      const closure = Math.max(0, Math.min(1, (construction - 0.58) / 0.34));
+      const closure = cinematic ? namespace.closure(construction) : Math.max(0, Math.min(1, (construction - 0.58) / 0.34));
+      const shot = cinematic && namespace.shot(timeSeconds, construction, this.canvas.width / this.canvas.height, diagnostics.reducedMotion);
       this.uniformData.set([
         this.canvas.width,
         this.canvas.height,
@@ -396,24 +409,22 @@
         closure,
         0.91,
         diagnostics.tracer ? 1 : 0,
-        cinematic ? (portrait ? -0.09 : -0.14) : 0.10,
-        cinematic ? (portrait ? -0.34 : -0.31) : -0.15,
-        cinematic ? (portrait ? 10.75 : 8.85) : 9.22,
-        7.80,
-        cinematic ? 1.36 : 1.24,
-        cinematic ? -0.14 : -0.055,
-        diagnostics.reducedMotion ? 1.0 : 0.0,
-        cinematic ? 1.0 : 0.0,
+        ...(shot ? shot.lens : [0,0,9.22,8.55]),
+        ...(shot ? shot.camera : [1.48,-0.055,+!!diagnostics.reducedMotion,0]),
+        ...(shot ? shot.orbit : [0,0,0,0]),
+        ...(shot ? shot.cue : [0,0,0,0]),
       ]);
       this.device.queue.writeBuffer(this.uniformBuffer, 0, this.uniformData);
 
       const encoder = this.device.createCommandEncoder({ label: "silidox-kerr-render-graph" });
+      this.encodeSimulation(encoder, cinematic);
       if (cinematic) {
         this.encodeRingDeck(encoder, true);
+        if (closure > 0 && closure < 0.6) this.encodeEnergy(encoder, true, true);
         this.encodeLens(encoder, true);
         this.encodeRingDeck(encoder, false);
+        this.encodeEnergy(encoder, true);
       } else {
-        this.encodeSimulation(encoder);
         this.encodeSky(encoder);
         this.encodeLens(encoder, false);
         this.encodeRing(encoder);
@@ -429,11 +440,11 @@
       this.resolveReadback(readback);
     }
 
-    encodeSimulation(encoder) {
+    encodeSimulation(encoder, cinematic) {
       const pass = encoder.beginComputePass({ label: "simulation.compute" });
       pass.setPipeline(this.simulationPipeline);
       pass.setBindGroup(0, this.simulationBindGroup);
-      pass.dispatchWorkgroups(Math.ceil(Math.max(namespace.segmentCount, namespace.particleCount) / 64));
+      pass.dispatchWorkgroups(Math.ceil(Math.max(namespace.segmentCount, cinematic ? namespace.particleCount : 192) / 64));
       pass.end();
     }
 
@@ -530,35 +541,35 @@
       pass.end();
     }
 
-    encodeEnergy(encoder) {
+    encodeEnergy(encoder, cinematic = false, far = false) {
+      const target = far ? this.farDeckTexture : this.hdrTexture;
       const pass = encoder.beginRenderPass({
-        label: "energy-ribbons.render",
+        label: far ? "far-sparks.render" : "energy-ribbons.render",
         colorAttachments: [
-          { view: this.hdrTexture.createView(), loadOp: "load", storeOp: "store" },
+          { view: target.createView(), loadOp: "load", storeOp: "store" },
         ],
       });
       pass.setPipeline(this.energyPipeline);
       pass.setBindGroup(0, this.energyBindGroup);
-      pass.draw(6, namespace.particleCount);
+      if (far) {
+        pass.draw(6, namespace.sparkCount, 0, namespace.particleCount + namespace.sparkStart);
+      } else {
+        pass.draw(6, cinematic ? namespace.particleCount : 192);
+      }
       pass.end();
     }
 
     encodeBloom(encoder) {
-      const pass = encoder.beginRenderPass({
-        label: "bloom.render",
-        colorAttachments: [
-          {
-            view: this.bloomTexture.createView(),
-            clearValue: { r: 0, g: 0, b: 0, a: 1 },
-            loadOp: "clear",
-            storeOp: "store",
-          },
-        ],
-      });
-      pass.setPipeline(this.bloomPipeline);
-      pass.setBindGroup(0, this.bloomBindGroup);
-      pass.draw(3);
-      pass.end();
+      for (const [i,view] of this.glowLevels.entries()) {
+        const pass = encoder.beginRenderPass({
+          label: "bloom.render",
+          colorAttachments: [{view,loadOp:"clear",storeOp:"store",clearValue:{r:0,g:0,b:0,a:1}}],
+        });
+        pass.setPipeline(this.bloomPipeline);
+        pass.setBindGroup(0, this.glowInputs[i]);
+        pass.draw(3);
+        pass.end();
+      }
     }
 
     encodeComposite(encoder, currentTexture) {
@@ -658,6 +669,7 @@
       this.sourceTexture = null;
       this.deckDepthTexture = null;
       this.farDeckTexture = null;
+      this.sourceMode = "";
     }
 
     dispose() {
@@ -680,6 +692,10 @@
       "ringDirectShader",
       "ringDeckShader",
       "createRingDeckInstances",
+      "createConvoy",
+      "orbitWGSL",
+      "shot",
+      "closure",
       "simulationShader",
       "foregroundShader",
       "energyRenderShader",
