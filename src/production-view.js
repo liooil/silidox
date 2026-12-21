@@ -1,8 +1,10 @@
 // Browser adapter for the wood, power and mining simulation.
 (function defineProductionView(global) {
-  const { PRODUCTION: P, TRACK, STEP_MS } = global.SilidoxData;
+  const { PRODUCTION: P, STEP_MS } = global.SilidoxData;
   const Sim = global.SilidoxProduction;
   const Ladder = global.SilidoxLadder;
+  const windowSize = 9;
+  const destination = (s, id) => id === "out" ? s.position + 8 : Math.max(0, s.position - 4);
   const icons = {
     energy: '<path fill="#fdd16e" d="M19 1 5 19h10l-2 12 14-19H17z"/>',
     wood: '<path fill="#845337" d="m2 18 18-12 8 10-17 13z"/><path fill="#bd8251" d="m3 18 17-12 4 1-17 13z"/><circle cx="8" cy="23" r="6" fill="#f3be78"/><circle cx="8" cy="23" r="3" fill="none" stroke="#af6942" stroke-width="1.7"/><path fill="#cb9157" d="m12 22 17-12 1 3-17 13z"/>',
@@ -45,7 +47,7 @@
     let state;
     try { state = Sim.normalizeState(JSON.parse(localStorage.getItem(key))); }
     catch { state = Sim.createState(); }
-    let view = state.manual?.path || state.path && !state.manual ? "mine" : "forest";
+    let view = state.manual?.path || state.path || state.manual?.route?.path ? "mine" : "forest";
     let history = [];
     let previous = { ...state.r };
     let serial = state.serial;
@@ -65,7 +67,7 @@
 
     function save() {
       try {
-        localStorage.setItem(key, JSON.stringify(state));
+        localStorage.setItem(key, JSON.stringify(Sim.packState(state)));
         saved = true;
       } catch { saved = false; }
     }
@@ -75,7 +77,7 @@
       $("pStock").insertAdjacentHTML("beforeend",
         `<div title="库存上限 ${P.capacity[res]}">${icon(res)}<span>${P.names[res]}<b id="p-${res}"></b></span></div>`);
     }
-    for (let i = 0; i < TRACK.length; i++) {
+    for (let i = 0; i < windowSize; i++) {
       const node = document.createElement("button");
       node.dataset.do = "site";
       node.dataset.pos = i;
@@ -162,7 +164,7 @@
       if (!Sim.command(state, action, value)) return false;
       if (action === "strike") { impact(true); tone(310, 45, 0.26, "triangle"); }
       else if (action === "build") {
-        if (value === "pick") view = "mine";
+        if (value === "pick" && state.level) view = "mine";
         tone(293.7, 880, 0.65);
       } else if (action === "mine") view = "mine";
       else if (action === "burn") tone(90, 225, 0.4, "triangle");
@@ -223,8 +225,10 @@
         if (action === "mode") return act("mode", { id, mode: state.controllers[id].mode === "off" ? "auto" : "off" });
         if (action === "speed" || action === "build") return act(action, id);
         if (action === "queue" || action === "clear") return act("queue", action === "queue" ? 5 : 0);
+        if (action === "out" || action === "back") return act("move", destination(state, action));
         if (action === "site") return act("wood", Number(pos));
         if (action === "gather") return act("wood", Sim.nextSite(state)?.pos);
+        if (action === "frontier") return act("navigate", state.seams.at(-1));
         if (action === "parent" || action === "root") return act("navigate", action === "root" ? "" : state.path.slice(0, -1));
         if (action === "left" || action === "right") {
           const path = state.path + (action === "left" ? "L" : "R");
@@ -267,11 +271,53 @@
       text($("pSave"), saveMessage + "。设置页内暂停生产，关闭页面后不结算收益。");
     }
 
+    const fare = (trip, work = 0, watts = 0) => {
+      const energy = (trip * P.travel.watts + work * watts) / 1000;
+      return seconds(trip + work) + " · " + +energy.toFixed(2) + " 电";
+    };
+    const windowStart = s => Math.max(0, s.position - Math.floor(windowSize / 2));
+
+    function routePanel(s, mining) {
+      const route = s.manual?.route;
+      const returning = route && (s.path ? !route.path.startsWith(s.path) : route.pos < s.position);
+      const home = Sim.travelTime(s) - (returning ? route.step : 0);
+      const locked = frozen() || !!s.manual;
+      const low = home > 0 && s.r.energy <= home * P.travel.watts / 1000;
+      text($("pLocation"), s.path ? "地下 " + s.path.length + " 层" : s.position ? "林地 " + s.position + " 格" : "营地 · 井口");
+      text($("pReturn"), home ? (low ? "途中需补电 · " : "回营 ") + fare(home) :
+        mining ? "矿道每层 " + seconds(P.travel.tunnelMs) : "林地每格 " + seconds(P.travel.forestMs));
+      $("pReturn").classList.toggle("p-low", low);
+      $("pReturn").title = "仅计机体移动，设备另计耗电";
+      btn("root").disabled = !home || locked;
+      text(btn("root"), s.path ? "回井口" : "回营");
+      const frontier = s.seams.at(-1);
+      const resume = btn("frontier");
+      resume.hidden = !mining || !frontier || frontier === s.path;
+      if (!resume.hidden) {
+        resume.disabled = locked;
+        html(resume, "重返 " + frontier.length + " 层<small>" + fare(Sim.travelTime(s, 0, frontier)) + "</small>");
+        resume.title = "沿已通矿道前往上次开掘点";
+      }
+      for (const id of ["back", "out"]) {
+        const node = btn(id);
+        const pos = destination(s, id);
+        node.hidden = mining;
+        node.disabled = locked || (id === "back" && !s.position);
+        const time = Sim.travelTime(s, pos);
+        node.title = "走到第 " + pos + " 格　" + fare(time);
+        if (id === "out") html(node, "向外 8 格 →<small>" + fare(time) + "</small>");
+      }
+    }
+
     function scene(s) {
       const mining = view === "mine";
       const job = s.manual;
+      const route = job?.route;
       const v = job?.path && Sim.vein(job.path);
-      $("pScene").dataset.view = view;
+      const first = windowStart(s);
+      const scene = $("pScene");
+      scene.dataset.view = view;
+      scene.style.setProperty("--pan", (Math.sin(first / 4) * 4).toFixed(2) + "%");
       btn("forest").setAttribute("aria-pressed", !mining);
       btn("mineView").setAttribute("aria-pressed", mining);
       btn("mineView").disabled = !s.level;
@@ -280,35 +326,45 @@
       $("pMineHud").hidden = !mining;
       $("pWoodActions").hidden = mining;
       $("pMineActions").hidden = !mining;
+      routePanel(s, mining);
       const actor = $("pWei");
-      actor.hidden = job && (mining !== !!v);
+      actor.hidden = mining ? !!s.position : !!s.path;
       const rig = $("pRig");
       const machine = mining ? "drill" : "logger";
-      rig.hidden = !s.built[machine];
-      rig.style.left = (mining ? 77 : ((s.logger?.pos ?? 7) + 0.5) * 100 / TRACK.length) + "%";
+      const logger = s.logger;
+      const rigPos = !logger ? 0 : logger.outbound ? logger.pos - logger.outbound / P.travel.forestMs
+        : logger.inbound ? logger.inbound / P.travel.forestMs : logger.pos;
+      rig.hidden = !s.built[machine] || (!mining && (rigPos < first || rigPos >= first + windowSize || rigPos === s.position));
+      const left = pos => (pos - first + 0.5) * 100 / windowSize + "%";
+      rig.style.left = mining ? "77%" : left(rigPos);
       rig.classList.toggle("p-running", !frozen() && Sim.running(s, machine));
-      btn("strike").hidden = !v || !mining;
+      btn("strike").hidden = !!route || !v || !mining;
       btn("strike").disabled = frozen() || s.r.energy <= 3 || !!s.cooldown;
-      actor.style.left = (mining ? 50 : (s.position + 0.5) * 100 / TRACK.length) + "%";
-      actor.dataset.doing = !job || frozen() ? "" : v ? "mine" : "wood";
+      actor.style.left = mining ? "50%" : left(s.position);
+      actor.dataset.doing = !job || frozen() ? "" : route ? "walk" : v ? "mine" : "wood";
       actor.style.setProperty("--swing", Sim.tool(s).interval + "ms");
-      actor.style.setProperty("--dir", v && v.path.endsWith("L") ? -1 : 1);
+      actor.style.setProperty("--dir", (route ? route.pos < s.position : v && v.path.endsWith("L")) ? -1 : 1);
       let progress = 0, detail = "", task = mining ? "选择一侧开采" : "选择采集地点";
-      if (job) {
-        if (v) {
-          const hit = s.damage[job.path] || 0;
-          task = "开采" + v.name + "　" + hit + " / " + v.hp;
-          detail = "剩 " + seconds(Sim.remaining(s, job.path));
-          progress = (hit + Sim.tool(s).power * job.ms / Sim.tool(s).interval) / v.hp;
-        } else {
-          task = TRACK.trees.includes(job.pos) ? "砍伐林木" : "收集落枝";
-          detail = seconds(job.duration - job.ms);
-          progress = job.ms / job.duration;
-        }
+      if (route) {
+        const left = Sim.travelTime(s, route.pos, route.path) - route.step;
+        task = job.build ? "回营装配 · " + P.recipes[job.build].name :
+          route.path ? "前往地下 " + route.path.length + " 层" :
+          route.pos ? "前往林地 " + route.pos + " 格" : "返回营地";
+        detail = "还需 " + fare(left);
+        progress = 1 - left / route.total;
+      } else if (v) {
+        const hit = s.damage[job.path] || 0;
+        task = "开采" + v.name + "　" + hit + " / " + v.hp;
+        detail = "剩 " + seconds(Sim.remaining(s, job.path));
+        progress = (hit + Sim.tool(s).power * job.ms / Sim.tool(s).interval) / v.hp;
+      } else if (job) {
+        task = Sim.site(s, job.pos).standing ? "砍伐林木" : "收集落枝";
+        detail = seconds(job.duration - job.ms);
+        progress = job.ms / job.duration;
       } else if (mining) {
         detail = "每击 " + Sim.tool(s).power + " 点 · " + seconds(Sim.tool(s).interval);
-        if (s.path.length === Sim.tool(s).depth) task = "已达当前工具深度，可复采";
-      } else detail = "可直接点选下方木材";
+        if (s.position) task = "下井前先回营";
+      } else detail = s.path ? "采木前先返回井口" : "点选木材或继续向外走";
       text($("pTask"), task);
       text($("pWait"), detail);
       btn("cancel").hidden = !job;
@@ -319,55 +375,54 @@
 
     function renderForest(s) {
       const next = Sim.nextSite(s);
-      text($("pDepth"), "地表　·　" + (s.position + 1) + " / 9");
+      const first = windowStart(s);
+      text($("pDepth"), "林地　" + first + " – " + (first + windowSize - 1) + " 格");
+      const estimate = a => fare(a.trip, a.duration, P.harvestWatts);
+      let pos = first;
       for (const node of $("pSites").children) {
-        const pos = Number(node.dataset.pos);
+        node.dataset.pos = pos;
         const a = Sim.site(s, pos);
-        const busy = s.logger?.pos === pos ? "自动" : s.manual?.pos === pos ? "采集中" : "";
+        const busy = s.logger?.pos === pos ? "自动" : s.manual?.pos === pos ? "作业" : "";
         const status = busy || (!a.amount ? "需石斧" : s.sites[pos] ? Math.ceil(s.sites[pos]/1000) + "s" : "+" + a.amount);
         node.disabled = !a.ready || !!s.manual || frozen();
-        node.classList.toggle("p-here", pos === s.position);
-        const label = (pos+1) + " 号 " + (a.standing ? "林木" : "树枝") + " " + status;
-        node.setAttribute("aria-label", label);
-        node.title = label + (a.ready ? "　用时 " + seconds(a.ms) : "");
+        node.classList.toggle("p-here", !s.path && pos === s.position);
+        const label = (pos ? "第 " + pos + " 格" : "营地") + (a.standing ? " 林木 " : " 树枝 ") + status;
+        node.title = label + (a.ready ? "　采集 " + estimate(a) + "　回营 " + fare(pos * P.travel.forestMs) : "");
+        node.setAttribute("aria-label", node.title);
         html(node, icon(a.standing ? "tree" : "wood") + "<small>" + status + "</small>");
+        pos++;
       }
       btn("gather").disabled = !next || frozen() || !!s.manual;
-      const full = s.r.wood === P.capacity.wood;
-      const waits = s.sites.filter((ms, pos) => ms && Sim.site(s, pos).amount);
-      const waitLabel = waits.length ? Math.ceil(Math.min(...waits)/1000) + " 秒后再生" : "采集中";
       html(btn("gather"), next ? (next.standing ? "伐木" : "拾取树枝") + "　+" + next.amount + " 木<small>" +
-        seconds(next.ms) + "　·　耗电 " + next.ms/1000 + "</small>" : full ? "木材已满" : waitLabel);
-      text($("pHint"), s.level < 2 ? "落枝每 65 秒再生。石斧能砍树，一次收 8 木。" :
-        "一棵树可收 " + Sim.tool(s).tree + " 木，" + seconds(Sim.tool(s).chop) + " 砍完，105 秒再生。");
+        "第 " + next.pos + " 格 · " + estimate(next) + "</small>" : "木材已满");
+      text($("pHint"), s.level < 2 ? "落枝 65 秒再生。走得越远，收获越多，回营装配也越久。" :
+        "越远木材越多。落枝 65 秒再生，林木需 105 秒。");
     }
 
     function renderMine(s) {
-      const tool = Sim.tool(s);
-      text($("pDepth"), "地下　" + s.path.length + " / " + tool.depth + " 层");
-      text($("pPath"), s.path ? s.path.replaceAll("L","↙").replaceAll("R","↘") : "井口");
-      for (const id of ["parent", "root"]) btn(id).disabled = frozen() || !s.path || !!s.manual?.path;
+      const suffix = s.path.slice(-8).replaceAll("L","↙").replaceAll("R","↘");
+      text($("pDepth"), s.path ? "地下 " + s.path.length + " 层" : "矿井入口");
+      text($("pPath"), suffix ? (s.path.length > 8 ? "…" : "") + suffix : "井口");
+      $("pPath").title = s.path;
+      btn("parent").disabled = frozen() || !s.path || !!s.manual;
+      text(btn("parent"), "↑ 上一层 · " + seconds(P.travel.tunnelMs));
       for (const side of ["L", "R"]) {
         const path = s.path + side;
         const node = btn(side === "L" ? "left" : "right");
         const label = side === "L" ? "↙ 左" : "↘ 右";
-        node.dataset.kind = "";
-        if (path.length > tool.depth) {
-          node.disabled = true;
-          html(node, label + "　" + (s.level === 4 ? "已到井底" : "需" + P.tools[s.level+1].name.split(" ")[0]));
-          continue;
-        }
         const v = Sim.vein(path);
         const open = s.seams.includes(path);
         node.dataset.kind = v.kind;
-        const time = Sim.remaining(s, path);
+        const trip = Sim.travelTime(s, 0, open ? path : s.path);
+        const work = open ? 0 : Sim.remaining(s, path);
         const full = s.r[v.kind] >= P.capacity[v.kind];
-        node.disabled = frozen() || (open ? !!s.manual?.path : !!s.manual);
+        node.disabled = frozen() || !!s.manual;
         const gains = full ? "继续掘进" : v.stone + " 石" + (v.ore ? " · " + v.ore + " 铁矿" : "");
-        const extra = s.damage[path] ? "　" + s.damage[path] + "/" + v.hp : "";
+        const extra = !open && s.damage[path] ? "　" + s.damage[path] + "/" + v.hp : "";
+        const estimate = fare(trip, work, P.miningWatts);
         html(node, icon(v.kind) + "<span>" + label + "　" + (open ? "进入" + v.name : gains) +
-          "<small>" + (open ? "已打通" : full ? P.names[v.kind] + "已满 · " + seconds(time) :
-          seconds(time) + " · " + Math.ceil(time * 2.25/1000) + " 电" + extra) + "</small></span>");
+          "<small>" + estimate + extra + "</small></span>");
+        node.title = (full && !open ? P.names[v.kind] + "已满　" : "") + "抵达后回营 " + fare(path.length * P.travel.tunnelMs);
       }
       $("pRepeat").hidden = !s.seams.length;
       for (const kind of ["stone","ore"]) {
@@ -377,8 +432,8 @@
         if (!best) continue;
         const full = s.r[kind] >= P.capacity[kind];
         node.disabled = frozen() || !!s.manual || full;
-        html(node, icon(kind) + (full ? P.names[kind]+"已满" : "+" + best[kind] + "　" + seconds(Sim.remaining(s,best.path))));
-        node.title = "复采 " + best.path + " · 完成后移至这条矿脉";
+        html(node, icon(kind) + (full ? P.names[kind]+"已满" : "+" + best[kind] + " · " + seconds(best.ms)));
+        node.title = "地下 " + best.depth + " 层　路程 " + fare(best.trip) + "　开采 " + seconds(best.ms - best.trip);
       }
     }
 
@@ -390,15 +445,17 @@
         if (node.hidden) continue;
         const spec = P.recipes[id];
         const ok = Sim.affordable(s, spec.cost);
-        node.disabled = frozen() || !ok;
-        text(node.lastElementChild, ok ? "装配" : "缺料");
+        const trip = Sim.travelTime(s);
+        node.disabled = frozen() || !ok || !!s.manual;
+        node.title = trip ? "回营后装配　" + fare(trip) : "在营地装配";
+        text(node.lastElementChild, s.manual?.build === id ? "回营中" : !ok ? "缺料" : trip ? "回营装配" : "装配");
         html(node.querySelector(".p-cost"), Object.entries(spec.cost).map(([k, n]) =>
           '<small class="' + (s.r[k] < n ? "p-lack" : "p-met") + '">' + icon(k) + s.r[k] + "/" + n + '</small>').join(""));
       }
       const built = Object.keys(s.built).length;
       text($("pBuilt"), built === 0 ? "木镐 → 石器 → 铁器 → 淬钢工具" :
         built === Object.keys(P.recipes).length ? "全部装配完成　·　淬钢工具已就绪" :
-        "已装配 " + built + " / " + Object.keys(P.recipes).length + "　·　" + Sim.tool(s).name + "可采至 " + Sim.tool(s).depth + " 层");
+        "已装配 " + built + " / " + Object.keys(P.recipes).length + "　·　" + "每击 " + Sim.tool(s).power + " 点 · " + seconds(Sim.tool(s).interval));
       $("pKiln").hidden = !s.built.kiln;
       if (!s.built.kiln) return;
       const duration = s.built.blast ? P.furnace.duration / 2 : P.furnace.duration;
@@ -448,6 +505,13 @@
         else if (id === "generator") {
           status = s.r.wood ? "已发 " + s.auto.burned * P.generator + " 电" : "缺少木材";
           pct = s.r.energy / 100;
+        } else if ((id === "drill" || id === "logger") && (s[id]?.outbound || s[id]?.inbound)) {
+          const job = s[id];
+          const leg = job.path ? job.path.length * P.travel.tunnelMs : job.pos * P.travel.forestMs;
+          const time = job.outbound || job.inbound;
+          status = id === "drill" && s.r.energy < 15 ? "低电保护" :
+            (job.outbound ? "去程 " : "运回 ") + seconds(time);
+          pct = 1 - time / leg;
         } else if (id === "logger") {
           status = s.logger ? "采木 " + seconds(s.logger.duration - s.logger.ms)
             : s.r.wood >= s.settings.stock ? "库存充足" : "等林木再生";
@@ -521,8 +585,9 @@
     global.setInterval(() => {
       if (frozen() || document.hidden || $("pSettings").open || opening.active) return;
       const job = state.manual;
-      const swing = job?.path && job.ms + STEP_MS >= Sim.tool(state).interval;
+      const swing = job?.path && !job.route && job.ms + STEP_MS >= Sim.tool(state).interval;
       Sim.advance(state, STEP_MS, (id, inputs) => Ladder.evaluateProgram(id, inputs));
+      if (job?.build === "pick" && state.level) view = "mine";
       if (swing) { impact(false); tone(245, 48, 0.17, "triangle"); }
       if (state.clock.elapsedMs % 1000 === 0 || state.serial !== serial) save();
       render();

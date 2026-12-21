@@ -84,8 +84,22 @@ body:has(.production) { background:radial-gradient(ellipse at 25% 0%, #14201d 0%
 #pMineHud {position:absolute;bottom:12px;left:15px;right:15px;gap:9px}
 #pMineHud button{background:#071210e3;font-size:12px}
 #pPath {color:#e1e7da;text-shadow:0 1px 4px black;font-size:16px;margin-left:auto}
+#pRoute {display:flex;align-items:center;gap:7px;padding:10px 16px;background:#101e19;border-bottom:1px solid var(--rule)}
+#pRoute>div {display:flex;align-items:baseline;flex-wrap:wrap;gap:0 12px;margin-right:auto}
+#pRoute strong {color:var(--leaf);font-size:13px}
+#pRoute button {font-size:13px;white-space:nowrap;padding:0 11px}
+#pRoute button small {display:block;font-size:11px;line-height:1.3}
+#pRoute button:has(small) {padding-block:3px}
+#pRoute button:disabled small {color:inherit}
+#pRoute button[data-do=out]:enabled {border-color:#56785b;color:var(--leaf)}
+#pReturn.p-low {color:#ffb27d}
+@media(prefers-reduced-motion:no-preference) {
+  #pScene[data-view=forest] .p-back {inset:0 -5%;transform:translateX(var(--pan));transition:transform .5s linear}
+  #pWei[data-doing=walk] img {animation:p-step .25s ease-in-out infinite alternate}
+  @keyframes p-step {to{transform:translateY(-5%) rotate(-4deg)}}
+}
 .p-controls {padding:14px 18px 16px}
-#pWork {gap:8px;height:30px;font-size:14px}
+#pWork {gap:8px;min-height:30px;flex-wrap:wrap;font-size:14px}
 #pWait{margin-left:auto}
 .production #pWork button {min-height:25px;padding:0 8px;font-size:12px}
 #pWork+.p-meter {margin:8px 0 14px}
@@ -174,6 +188,10 @@ body:has(.production) { background:radial-gradient(ellipse at 25% 0%, #14201d 0%
   .p-machine {gap:12px}
 }
 @media(max-width:610px){
+  #pRoute {padding:7px 9px;flex-wrap:wrap;gap:5px}
+  #pRoute>div {flex:1 0 100%;justify-content:space-between}
+  #pRoute button {flex:1;font-size:12px;padding:0 5px}
+  #pPath {font-size:13px}
   .p-top{height:50px;gap:5px}
   .p-top h1 {font-size:17px;gap:6px}
   .p-top h1 svg{width:19px}

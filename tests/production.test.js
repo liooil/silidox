@@ -13,7 +13,7 @@ function start() {
 function act(s, action, payload) {
   assert.equal(S.command(s, action, payload), true, action + " " + JSON.stringify(payload));
 }
-const restore = s => S.normalizeState(JSON.parse(JSON.stringify(s)));
+const restore = s => S.normalizeState(JSON.parse(JSON.stringify(S.packState(s))));
 
 test("the film cannot drain the battery; a twig feeds the first burn", () => {
   const s = S.createState();
@@ -34,8 +34,11 @@ test("the film cannot drain the battery; a twig feeds the first burn", () => {
   assert(!S.command(s, "build", "pick"));
   assert(!S.command(s, "build", "toString"));
   act(s, "wood", 1);
-  S.advance(s, 1750);
+  S.advance(s, 2000);
   act(s, "build", "pick");
+  assert.equal(s.level, 0);
+  S.advance(s, 500);
+  assert.equal(s.position, 0);
   assert.equal(s.r.wood, 1);
   assert(!S.command(s, "build", "pick"));
   assert(!S.command(s, "mine", "LR"));
@@ -63,7 +66,9 @@ test("a shutdown preserves split faces, equipment, charge jobs and even partial 
   assert.deepEqual(recovered.seams, ["R"]);
   assert.equal(recovered.r.stone, 6);
   act(recovered, "navigate", "");
+  S.advance(recovered, 750);
   act(recovered, "navigate", "R");
+  S.advance(recovered, 750);
   assert.equal(recovered.r.stone, 6);
   assert.equal(recovered.damage.L, 2);
   assert(!S.command(recovered, "navigate", "L"));
@@ -74,7 +79,7 @@ test("a shutdown preserves split faces, equipment, charge jobs and even partial 
   assert.equal(JSON.stringify(recovered), before);
 });
 
-test("tool upgrades speed the same deposit and open deeper layers", () => {
+test("tool upgrades speed the same deposit without imposing a depth limit", () => {
   const s = start();
   Object.assign(s.r, P.capacity);
   act(s, "build", "pick");
@@ -89,8 +94,8 @@ test("tool upgrades speed the same deposit and open deeper layers", () => {
   act(s, "build", "drill");
   act(s, "build", "steel");
   assert(wood > stone && stone > iron && iron > S.remaining(s, "LR"));
-  assert.equal(S.tool(s).depth, 12);
-  for (let i = 2; i < 12; i++) {
+  assert(P.tools.every(t => !("depth" in t)));
+  for (let i = 2; i < 200; i++) {
     const path = "R".repeat(i);
     const fork = ["L","R"].map(side => S.vein(path + side));
     assert.equal(fork.filter(v => v.ore > 0).length, 1);
@@ -117,9 +122,180 @@ test("a controller cannot duplicate timber, starve the generator or mine into a 
   const before = s.auto.wood;
   S.advance(s, 30000, () => ({ ok: true, outputs: [], scanCost: 2 }));
   assert.equal(s.auto.wood, before);
-  S.advance(s, 30000, () => ({ ok: true, outputs: ["Q0"], scanCost: 2 }));
+  S.advance(s, 40000, () => ({ ok: true, outputs: ["Q0"], scanCost: 2 }));
   assert(s.auto.wood > before);
   assert.equal(s.controllers.logger.cost, 2);
+});
+
+test("forest travel has no end, yields only on arrival and can be interrupted or resumed", () => {
+  let s = start();
+  s.r.energy = 100;
+  act(s, "move", 40);
+  S.advance(s, 5250);
+  assert.equal(s.position, 10);
+  assert.equal(s.manual.route.step, 250);
+  assert.equal(s.r.energy, 100 - 5.25 * P.travel.watts);
+  assert(!S.command(s, "navigate", ""));
+  assert.deepEqual(restore(s), s);
+  act(s, "cancel");
+  assert.equal(s.position, 10);
+  act(s, "move", 40);
+  S.advance(s, 15000);
+  assert.equal(s.position, 40);
+  const item = S.nextSite(s);
+  assert(!S.command(s, "move", -1));
+  assert(item.pos >= 39 && item.amount > 4);
+  act(s, "wood", item.pos);
+  S.advance(s, item.ms - STEP_MS);
+  assert.equal(s.r.wood, 0);
+  S.advance(s);
+  assert.equal(s.r.wood, item.amount);
+  assert.equal(Object.keys(s.sites).length, 1);
+  assert.deepEqual(restore(s), s);
+  const back = S.travelTime(s);
+  const before = s.r.energy;
+  act(s, "build", "pick");
+  S.advance(s, back - STEP_MS);
+  assert.equal(s.position, 1);
+  assert(!s.level);
+  s = restore(s);
+  S.advance(s);
+  assert.equal(s.r.energy, before - back / 1000 * P.travel.watts);
+  assert.equal(s.position, 0);
+  assert.equal(s.level, 1);
+  s.r.energy = 100;
+  s.r.wood = P.capacity.wood;
+  act(s, "move", 100000);
+  S.advance(s, 66000);
+  assert.equal(s.position, 132);
+  assert.deepEqual(s.sites, {});
+  S.advance(s, 1000);
+  assert(s.shutdown);
+  s = restore(s);
+  const stop = s.position;
+  act(s, "restart");
+  act(s, "burn");
+  S.advance(s, 500);
+  assert.equal(s.position, stop + 1);
+  assert.equal(s.manual.route.pos, 100000);
+});
+
+test("a wooden pick breaks through the old bottom and a packed deep shaft survives reload", () => {
+  let s = start();
+  s.r.wood = 160;
+  act(s, "build", "pick");
+  for (let i = 1; i <= 15; i++) {
+    const path = "R".repeat(i);
+    act(s, "mine", path);
+    while (s.manual) {
+      if (s.r.energy < 30) act(s, "burn");
+      S.advance(s, 1000);
+      assert(!s.shutdown);
+    }
+    assert.equal(s.path, path);
+  }
+  const raw = JSON.parse(JSON.stringify(s));
+  raw.seams = Array.from({ length: 1024 }, (_, i) => "R".repeat(i + 1));
+  raw.path = raw.seams.at(-1);
+  s = S.normalizeState(raw);
+  assert.equal(s.path.length, 1024);
+  assert(JSON.stringify(S.packState(s)).length < 10000);
+  assert.deepEqual(restore(s), s);
+  assert.equal(S.travelTime(s), 1024 * 750);
+  act(s, "mine", s.path + "L");
+  assert(Number.isFinite(S.remaining(s, s.manual.path)));
+  S.advance(s, 1000);
+  assert.deepEqual(restore(s), s);
+});
+
+test("branch changes, repeat mining and cross-region harvesting use the whole route", () => {
+  let s = start();
+  s.r.energy = 100;
+  s.r.wood = 6;
+  act(s, "build", "pick");
+  s.seams = ["L", "LL", "LLR", "LR", "LRL"];
+  s.path = "LLR";
+  act(s, "mine", "LRL");
+  assert.equal(s.manual.route.total, 3000);
+  assert(!S.command(s, "strike"));
+  S.advance(s, 1500);
+  assert.equal(s.path, "L");
+  assert.deepEqual(restore(s), s);
+  s = restore(s);
+  S.advance(s, 1500);
+  assert.equal(s.path, "LRL");
+  assert.equal(s.r.energy, 95.5);
+  assert.deepEqual(s.damage, {});
+  act(s, "strike");
+  act(s, "cancel");
+  act(s, "wood", 1);
+  S.advance(s, 2250);
+  assert(!s.path && !s.position && !s.r.wood);
+  S.advance(s, 2000);
+  assert.equal(s.position, 1);
+  assert.equal(s.r.wood, 4);
+  act(s, "mine", "LRL");
+  S.advance(s, 2500);
+  assert.equal(s.path, "LR");
+  assert(!S.command(s, "strike"));
+  assert.deepEqual(restore(s), s);
+  S.advance(s, 250);
+  assert.equal(s.path, "LRL");
+  assert.equal(s.damage.LRL, 1);
+});
+
+test("automatic trips consume power and only book a batch on delivery", () => {
+  for (const id of ["drill", "logger"]) {
+    let s = start();
+    s.r.energy = 100;
+    s.level = 3;
+    Object.assign(s.built, { pick: true, stone: true, kiln: true, iron: true, [id]: true });
+    s.seams = ["R", "RL", "RLL"];
+    if (id === "logger") {
+      for (let i = 0; i <= 12; i++) s.sites[i] = 65000;
+    } else {
+      s.settings.priority = S.vein("RLL").kind;
+    }
+    S.advance(s);
+    const job = s[id];
+    assert(job.outbound > 0);
+    const oneWay = job.outbound + STEP_MS;
+    if (id === "logger") assert(job.pos > 12);
+    const watts = S.load(s);
+    const duration = job.duration || S.remaining(s, job.path, id);
+    S.advance(s, oneWay - STEP_MS + duration);
+    assert.equal(job.inbound, oneWay);
+    assert.deepEqual(restore(s), s);
+    s = restore(s);
+    S.advance(s, oneWay - STEP_MS);
+    assert(!s.controllers[id].outputs);
+    assert(!s.auto.wood && !s.auto.stone);
+    S.advance(s);
+    assert.equal(s.controllers[id].outputs, 1);
+    assert(s.auto.wood || s.auto.stone);
+    assert.equal(s.r.energy, 100 - (2 * oneWay + duration) / 1000 * watts);
+  }
+});
+
+test("migrating old nine-site saves preserves the active job without inventing a second location", () => {
+  const old = start();
+  old.sites = [0, 12000, 0, 0, 0, 0, 0, 0, 0];
+  old.level = 1;
+  old.seams = ["L", "LR"];
+  old.position = 6;
+  old.path = "LR";
+  old.manual = { pos: 6, ms: 500, duration: 1750 };
+  const onFoot = S.normalizeState(old);
+  assert.equal(onFoot.position, 6);
+  assert.equal(onFoot.path, "");
+  assert.deepEqual(onFoot.sites, { 1: 12000 });
+  S.advance(onFoot, 1250);
+  assert.equal(onFoot.r.wood, 4);
+  old.manual = { path: "LRR", ms: 250 };
+  const below = S.normalizeState(old);
+  assert.equal(below.position, 0);
+  assert.equal(below.path, "LR");
+  assert.deepEqual(restore(below), below);
 });
 
 test("a new save runs both lines within twenty minutes, then sustains them without inputs", () => {
@@ -133,23 +309,26 @@ test("a new save runs both lines within twenty minutes, then sustains them witho
     const { wood, stone, ore, iron, energy } = s.r;
     const id = order.find(k => !s.built[k]);
     if (!id) return;
+    if (s.built.logger && s.settings.stock < 96) return act(s, "setting", { key: "stock", option: 96 });
     const cost = P.recipes[id].cost;
     if (!s.built.generator && energy < 45 && wood) return act(s, "burn");
     if (s.built.kiln && !s.built.feeder && !s.queue && ore >= 3 && wood > 4)
       return act(s, "queue", 5);
+    if (s.manual) return;
     if (S.affordable(s,cost) && (wood > cost.wood || energy > 65 || s.built.logger)) {
-      times[id] = s.clock.elapsedMs;
       return act(s, "build", id);
     }
-    if (s.manual) return;
-    if (wood < Math.max(cost.wood + 1, 6) && (!s.built.logger || wood < 7)) {
+    const need = 3 * ((cost.iron || 0) - iron - Number(s.heat > 0));
+    const stocked = stone >= (cost.stone || 0) && ore >= need;
+    if (wood < Math.max(cost.wood + 1, 6) && (!s.built.logger || wood < 7 || stocked)) {
       const item = S.nextSite(s);
       if (item) return act(s,"wood",item.pos);
     }
     if (!s.level || (stone >= 540 && ore >= 160)) return;
-    const need = 3 * ((cost.iron || 0) - iron - Number(s.heat > 0));
     const kind = ore < 170 && (stone >= 550 || (stone >= cost.stone && need > ore)) ? "ore" : "stone";
-    if (s.path.length < S.tool(s).depth) {
+    // Voluntarily turn back when travel would eat too much of the next batch.
+    const limit = [0, 2, 5, 9, 14][s.level];
+    if (s.path.length < limit) {
       const a = s.path + "L", b = s.path + "R";
       const p = S.vein(a)[kind] >= S.vein(b)[kind] ? a : b;
       return act(s, s.seams.includes(p) ? "navigate" : "mine", p);
@@ -162,6 +341,7 @@ test("a new save runs both lines within twenty minutes, then sustains them witho
     if (!(i % 15)) decide();
     S.advance(s);
     assert(!s.shutdown);
+    for (const id of order) if (s.built[id] && !times[id]) times[id] = s.clock.elapsedMs;
     if (i % 247 === 0) {
       const resumed = restore(s);
       assert.deepEqual(resumed, s);

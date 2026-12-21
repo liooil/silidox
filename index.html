@@ -57,7 +57,14 @@
               </div>
               <div id="pGain" aria-hidden="true"></div>
               <div id="pSites"></div>
-              <div id="pMineHud"><button data-do="parent">↑ 上一层</button><button data-do="root">返回井口</button><samp id="pPath"></samp></div>
+              <div id="pMineHud"><button data-do="parent">↑ 上一层</button><samp id="pPath"></samp></div>
+            </div>
+            <div id="pRoute">
+              <div><strong id="pLocation"></strong><small id="pReturn"></small></div>
+              <button data-do="root">回营</button>
+              <button data-do="frontier" hidden></button>
+              <button data-do="back">← 退 4 格</button>
+              <button data-do="out">向外 8 格 →</button>
             </div>
             <div class="p-controls">
               <div id="pWork"><span id="pTask"></span><small id="pWait"></small><button data-do="strike" hidden>加力一击 −3 电</button><button data-do="cancel" hidden>中止</button></div>
