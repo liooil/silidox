@@ -29,9 +29,11 @@ const pages = [
       "./src/automation-plan.js",
       "./src/grove-view.js",
       "./src/ui.js",
+      "./src/production.js",
+      "./src/production-view.js",
       "./src/app.js",
     ],
-    styles: ["./styles.css", "./rain.css", "./grove.css"],
+    styles: ["./styles.css", "./rain.css", "./grove.css", "./production.css"],
   },
   {
     file: "opening.html",
@@ -133,8 +135,8 @@ test("the forest shortcut and fallback link both open the isolated trial", () =>
 });
 
 test("local scene artwork ships with the two direct-file pages", () => {
-  for (const asset of ["awakening.png", "forest.png", "wei.svg", "qingxi.png"]) {
-    const css = fs.readFileSync(path.join(root, asset === "qingxi.png" ? "rain.css" : "styles.css"), "utf8");
+  for (const asset of ["awakening.png", "mine.png", "forest.png", "wei.svg", "qingxi.png"]) {
+    const css = fs.readFileSync(path.join(root, asset === "mine.png" ? "production.css" : asset === "qingxi.png" ? "rain.css" : "styles.css"), "utf8");
     assert.ok(css.includes("./assets/" + asset));
     assert.ok(fs.statSync(path.join(root, "assets", asset)).size > 0);
   }

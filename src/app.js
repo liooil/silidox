@@ -13,6 +13,12 @@
   const AutomationPlan = global.SilidoxAutomationPlan;
   const Opening = global.SilidoxOpening;
   const trial = new URLSearchParams(global.location.search).has("forest");
+  const legacy = document.getElementById("legacyGame");
+  if (!new URLSearchParams(global.location.search).has("legacy")) {
+    global.SilidoxProductionView.start({ trial, editor: legacy.content.querySelector(".ladder-panel") });
+    return;
+  }
+  document.getElementById("production").replaceWith(legacy.content);
   const saveKey = trial ? "silidox.forest.save.v1" : SAVE_STORAGE_KEY;
   const ladderKey = trial ? "silidox.forest.ladder.v1" : LADDER_STORAGE_KEY;
   document.getElementById("grovePreview").hidden = trial;

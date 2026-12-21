@@ -1,7 +1,7 @@
 // Graphical Ladder Diagram editor, contextual program store, and runtime compiler.
 (function defineSilidoxLadder(global) {
 const {
-  CONTROL_CONTEXTS,
+  CONTROL_CONTEXTS: defaultContexts,
   LADDER_STORAGE_KEY,
   LEGACY_LADDER_STORAGE_KEY,
   LOGIC_CONSTANTS,
@@ -17,6 +17,7 @@ const LAD_DIMENSIONS = {
   coilConnector: 14,
 };
 
+let CONTROL_CONTEXTS = defaultContexts;
 let nextRungId = 1;
 let ladderEls = null;
 let editorOptions = {};
@@ -32,6 +33,7 @@ let activeDraggedContact = null;
 function initLadderEditor(elements, options = {}) {
   ladderEls = elements;
   editorOptions = options;
+  CONTROL_CONTEXTS = options.contexts || defaultContexts;
   storageKey = options.storageKey || LADDER_STORAGE_KEY;
   programStore = loadProgramStore();
   currentProgramId = CONTROL_CONTEXTS[options.programId]

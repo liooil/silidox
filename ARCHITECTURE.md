@@ -24,6 +24,7 @@ index.html
   -> styles.css
   -> rain.css
   -> grove.css
+  -> production.css
   -> src/data.js
   -> src/grove.js
   -> src/renderer/kerr/grid-background.js
@@ -44,12 +45,24 @@ index.html
   -> src/automation-plan.js
   -> src/grove-view.js
   -> src/ui.js
+  -> src/production.js
+  -> src/production-view.js
   -> src/app.js
 ```
 
 所有文件继续使用经典脚本，并通过明确的 `Silidox*` 全局命名空间协作。
 
-- `forest.html` 直接进入 `index.html?forest`。试玩跳过取能环演出，复用正篇的序章和模拟，单独读写 `silidox.forest.save.v1` 和 `silidox.forest.ladder.v1`，不导入旧档。
+### 生产试玩和旧版分流
+
+- `index.html` 在克尔开场后启动生产试玩，`forest.html` 经 `index.html?forest` 跳过开场。两个入口都运行 `src/production.js`，只使用各自的存档与梯形图程序。
+- `src/app.js` 选择入口。默认只挂载生产界面，复用取能环和梯形图编辑器。旧页面位于 `#legacyGame` 模板内，只有从设置选择旧版入口才恢复整套旧界面。旧正篇和旧独立试玩分别由 `?legacy` 与 `?legacy&forest` 启动。
+- `src/data.js` 中的 `PRODUCTION` 定义工具、配方、能源参数和库存上限。`src/production.js` 不读取 DOM、存储或真实时间。每 250 毫秒先更新林木与控制输出，然后发电、派工、上料，扣除运行负载后处理停机或结算产出。人工和自动装置分别保留作业进度。
+- `src/production-view.js` 绑定操作、设备程序、界面渲染和读写存档。前台固定步长调用模拟。序幕、设置、暂停与页面隐藏期间停表，重新打开不补算收益。最近一分钟的收支是界面观察值，重新载入后重新统计。
+- 设备预设和梯形图共用作业边界。控制器输出只请求运行，不能越过燃料、仓位、低电保护和设备周期。四种程序独立保存，每秒扫描一次。保留木材与低电规则限制连续炼铁，手动单炉可主动使用储备。
+- `tests/production.test.js` 从空档模拟 20 分钟，跨多个时点重新载入，检查发电、工具、矿路、四种设备和无人值守产量。
+
+### 共用资源与旧版模块
+
 - `src/grove.js` 负责听山的传播、同拍收振、改装、鼓谱与试机。模拟每四个 250 ms 步长推进一拍，在途振动、余热与试机进度随存档保存。地表、矿井与工坊共用同一份资源和时钟。
 - `src/grove-view.js` 负责林地交互、鼓谱编辑、到达预览、声响和读数。预览与实测复用同一套传播和收振计算，音频不参与计时。
 - `src/data.js`：静态资源、森林与地下二叉矿路、建设、控制器与设备 I/O 定义；不读取存档或 DOM。
@@ -183,8 +196,8 @@ Silidox 不分别实现互不相干的修炼、工厂、战斗和争霸运行时
 
 - 在线模拟使用 `250ms` 固定步长。
 - 页面重新打开时不按关闭时长补算资源；没有本地执行器就没有离线收益。
-- 新存档使用 `silidox.save.v2`。
-- 多设备程序使用 `silidox.ladder.v3`。
+- 生产正篇与独立试玩分别使用 `silidox.production.v1`、`silidox.production.trial.v1`。设备程序键在对应键名后追加 `.ladder`。
+- 旧正篇继续使用 `silidox.save.v2` 与 `silidox.ladder.v3`，旧版林地试玩继续使用 `silidox.forest.save.v1` 与 `silidox.forest.ladder.v1`。新试玩不迁移或覆盖这些进度。
 - 旧 `silidox.meta.v1` 与 `silidox.ladder.v2` 保持原样，并复制到新版只读纪元档案。
 
 存档迁移必须保留旧键，不允许为了迁移而删除玩家的原始数据。

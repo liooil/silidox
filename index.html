@@ -7,8 +7,114 @@
     <link rel="stylesheet" href="./styles.css" />
     <link rel="stylesheet" href="./rain.css" />
     <link rel="stylesheet" href="./grove.css" />
+    <link rel="stylesheet" href="./production.css" />
   </head>
   <body>
+    <div class="production" id="production">
+      <header class="p-top">
+        <h1><svg viewBox="0 0 32 32" aria-hidden="true"><path fill="currentColor" d="M16 0 30 8v6L16 6 7 11l18 10-5 3L2 14V8zm0 32L2 24v-6l14 8 9-5L7 11l5-3 18 10v6z"/></svg>SILIDOX</h1>
+        <span class="p-brand">硅基问道</span><span class="p-trial" id="pTrial" hidden>独立试玩</span>
+        <time id="pTime">00:00</time>
+        <button data-do="pause">暂停</button><button data-do="audio">音效关</button>
+        <button data-do="settings" aria-label="设置">设置</button>
+      </header>
+      <section class="p-bar" aria-label="库存与供电">
+        <div class="p-charge">
+          <div><b data-icon="energy"></b> 电量 <strong id="pEnergy"></strong><small>/ 100</small><span id="pLoad"></span></div>
+          <div class="p-meter"><i id="pEnergyBar"></i></div>
+          <div><b id="pLife"></b><small id="pRate"></small></div>
+        </div>
+        <button data-do="burn" class="p-burn"><i data-icon="flame"></i><span>燃烧发电<small>1 木 → 20 电</small></span></button>
+        <div id="pStock"></div>
+      </section>
+      <div class="p-guide"><i></i><span id="pGuide"></span></div>
+      <main class="p-grid">
+        <section class="p-site">
+          <div class="p-panel">
+            <div id="pScene">
+              <div class="p-back"></div>
+              <div class="p-tabs">
+                <button data-do="forest">林地</button><button data-do="mineView">矿井</button>
+              </div>
+              <span id="pDepth"></span>
+              <div id="pWei"><img src="./assets/wei.svg" alt="维"><i data-icon="pick"></i></div>
+              <div id="pRig" aria-hidden="true">
+                <svg viewBox="0 0 120 90">
+                  <ellipse cx="59" cy="82" rx="53" ry="6" fill="#060905b8"/>
+                  <g stroke="#142021" stroke-width="3" stroke-linejoin="round">
+                    <path d="M19 56h67l10 19-5 8H16l-4-8z" fill="#374b48"/>
+                    <path d="M17 29h22v-8h18l9 8h10v34H17z" fill="#b6b5a0"/>
+                    <path d="M22 34h34v20H22z" fill="#3a5055"/><path d="M26 38h25m-25 5h25m-25 5h25" stroke="#101e23"/>
+                    <path d="M13 58h69v7H13zM33 18h11v10H33z" fill="#df9953"/>
+                    <path d="M68 35h20l12 21-7 9-9-15H68z" fill="#d78a43"/>
+                    <path d="M62 31v20" stroke="#89ffdf" stroke-width="4"/>
+                    <g class="p-wheel" fill="#435658">
+                      <path d="m78 58 5-9 8-2 6-6 7 5 8 2 1 7 5 7-5 6-2 8-9 1-8 4-5-6-8-3 1-7z" fill="#aeb7b2"/>
+                      <circle cx="98" cy="61" r="12"/><path d="M98 50v22m-11-11h22" stroke="#bdc8ae"/>
+                    </g>
+                  </g>
+                </svg>
+              </div>
+              <div id="pGain" aria-hidden="true"></div>
+              <div id="pSites"></div>
+              <div id="pMineHud"><button data-do="parent">↑ 上一层</button><button data-do="root">返回井口</button><samp id="pPath"></samp></div>
+            </div>
+            <div class="p-controls">
+              <div id="pWork"><span id="pTask"></span><small id="pWait"></small><button data-do="strike" hidden>加力一击 −3 电</button><button data-do="cancel" hidden>中止</button></div>
+              <div class="p-meter"><i id="pWorkBar"></i></div>
+              <div id="pWoodActions">
+                <button class="p-main" data-do="gather"></button>
+                <div id="pHint"></div>
+              </div>
+              <div id="pMineActions" hidden>
+                <div id="pFork"><button data-do="left"></button><button data-do="right"></button></div>
+                <div id="pRepeat"><span>复采</span><button data-do="repeatStone"></button><button data-do="repeatOre"></button></div>
+              </div>
+            </div>
+          </div>
+          <div id="pKiln" class="p-panel" hidden>
+            <div><strong>炼铁炉</strong><small>3 铁矿 + 1 木 + 5 电 → 1 铁锭</small></div>
+            <div id="pHeat"><span></span><div class="p-meter"><i></i></div></div>
+            <button data-do="smelt">炼 1 炉</button><button data-do="queue">排 5 炉</button><button data-do="clear">清队</button>
+          </div>
+          <div class="p-feedback"><span>回执</span><output id="pLast" aria-live="polite"></output></div>
+        </section>
+        <aside>
+          <div class="p-panel p-bench">
+            <div class="p-heading"><h2>装配台</h2><span id="pTool"></span></div>
+            <div id="pRecipes"></div>
+            <div id="pBuilt"></div>
+          </div>
+          <div class="p-panel p-lines">
+            <div class="p-heading"><h2>自动化</h2><span id="pCount"></span></div>
+            <div id="pMachines"></div>
+            <div id="pBalance" hidden></div>
+            <div id="pTotals"></div>
+          </div>
+        </aside>
+      </main>
+      <dialog id="pSettings">
+        <div class="p-heading"><h2>设置</h2><button data-do="close">关闭</button></div>
+        <p id="pSave"></p>
+        <a href="./opening.html">重看克尔黑洞序幕</a>
+        <a id="pLegacy" href="./index.html?legacy">读取旧版进度</a>
+        <a id="pSwitch" href="./forest.html">打开独立试玩</a>
+        <button data-do="reset">重新开始本局</button>
+      </dialog>
+      <dialog id="pControl">
+        <div class="p-heading"><h2>设备控制</h2><button data-do="close">关闭</button></div>
+        <div id="pProgram"></div>
+        <div id="pProgramState"></div>
+        <button data-do="preset">恢复预设</button><button data-do="ladder">交给梯形图</button>
+      </dialog>
+      <dialog id="pRecovery">
+        <img src="./assets/wei.svg" alt=""><h2>供电中断</h2>
+        <p>机体已停机。木材、工具和开采进度已保留。</p>
+        <button data-do="restart" class="p-main">接入应急电容　+10 电</button>
+      </dialog>
+    </div>
+
+    <template id="legacyGame">
     <div class="game-shell">
       <header class="topbar">
         <div class="brand-lockup">
@@ -90,8 +196,8 @@
         <button class="workspace-tab inner-tab" data-workspace="inner" id="innerTab" hidden>
           内景
         </button>
-        <a class="rain-preview-link" href="./forest.html" id="grovePreview">听山 · 独立试玩 ↗</a>
-        <a class="rain-preview-link" href="./index.html" id="groveReturn" hidden><span>试玩存档 · </span>返回正篇 ↗</a>
+        <a class="rain-preview-link" href="./index.html?legacy&amp;forest" id="grovePreview">听山 · 独立试玩 ↗</a>
+        <a class="rain-preview-link" href="./index.html?legacy" id="groveReturn" hidden><span>试玩存档 · </span>返回正篇 ↗</a>
         <button id="groveReset" hidden>重开试玩</button>
       </nav>
 
@@ -526,6 +632,7 @@
     </div>
 
     <dialog id="rainDialog" aria-label="雨落何处"></dialog>
+    </template>
     <script src="./src/data.js"></script>
     <script src="./src/grove.js"></script>
     <script src="./src/renderer/kerr/grid-background.js"></script>
@@ -546,6 +653,8 @@
     <script src="./src/automation-plan.js"></script>
     <script src="./src/grove-view.js"></script>
     <script src="./src/ui.js"></script>
+    <script src="./src/production.js"></script>
+    <script src="./src/production-view.js"></script>
     <script src="./src/app.js"></script>
   </body>
 </html>

@@ -27,6 +27,8 @@ const scripts = [
   "src/ladder-editor.js",
   "src/automation-plan.js",
   "src/ui.js",
+  "src/production.js",
+  "src/production-view.js",
   "src/app.js",
   "debug/kerr-opening.js",
 ];
