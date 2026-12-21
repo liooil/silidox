@@ -15,7 +15,7 @@
   const trial = new URLSearchParams(global.location.search).has("forest");
   const legacy = document.getElementById("legacyGame");
   if (!new URLSearchParams(global.location.search).has("legacy")) {
-    global.SilidoxProductionView.start({ trial, editor: legacy.content.querySelector(".ladder-panel") });
+    global.SilidoxProductionView.start({ trial });
     return;
   }
   document.getElementById("production").replaceWith(legacy.content);

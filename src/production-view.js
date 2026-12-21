@@ -24,14 +24,9 @@
     mixed: "轮采", stone: "石材", ore: "铁矿",
   };
   const policies = { generator: "threshold", logger: "stock", drill: "priority", feeder: "reserve" };
-  const inputs = { generator: "低于补电线", logger: "木材未达目标", drill: "电量至少 15", feeder: "铁矿足够一炉" };
-  const contexts = Object.fromEntries(Sim.machines.map(id => [id, {
-    id, name: P.recipes[id].name,
-    inputs: [inputs[id], "电量至少 25", "木材高于留量"].map((name, i) => ({ id: "I"+i, name })),
-    outputs: [{ id: "Q0", name: "运转" }],
-  }]));
+  const Control = global.SilidoxControl;
 
-  function start({ trial, editor }) {
+  function start({ trial }) {
     const $ = id => document.getElementById(id);
     const root = $("production");
     const btn = key => root.querySelector('[data-do="' + key + '"]');
@@ -55,7 +50,7 @@
     let sound = false;
     let opening;
     let saved = true;
-    let controlId = "generator";
+
 
     $("pLegacy").href = trial ? "./index.html?legacy&forest" : "./index.html?legacy";
     if (trial) {
@@ -101,32 +96,15 @@
       node.innerHTML = `<div><b>${P.recipes[id].name}</b><small></small></div>
         <label>${labels[key]}<select data-key="${key}">${options.join("")}</select></label>
         <button data-do="speed" hidden></button><button data-do="mode"></button>
-        <button data-do="program" title="梯形图控制" aria-label="编辑${P.recipes[id].name}梯形图">LD</button>
+        <button data-do="program" title="梯形图控制" aria-label="编辑${P.recipes[id].name}梯形图">编程</button>
         <div class="p-meter"><i></i></div>`;
       $("pMachines").append(node);
     }
 
-    $("pProgram").append(editor);
-    const ids = ["addRungBtn", "addOpenContactBtn", "addClosedContactBtn", "deleteNodeBtn",
-      "moveLeftBtn", "moveRightBtn", "contactOpSelect", "pinSelect", "coilSelect", "rungList"];
-    Ladder.init(Object.fromEntries(ids.map(id => [id, $(id)])), {
-      contexts, storageKey: key + ".ladder", programId: controlId,
-      getSignals: id => Sim.signals(state, id),
-      onChange: () => renderProgram(),
+    const controls = Control.create({
+      getState: () => state, storageKey: key + ".ladder",
+      commit: (id, mode) => act("mode", { id, mode }),
     });
-
-    function renderProgram() {
-      const id = controlId;
-      const read = Sim.signals(state, id);
-      const result = Ladder.evaluateProgram(id, read);
-      text($("ladderTitle"), P.recipes[id].name);
-      text($("ladderDescription"), "每秒扫描一次。点 R+ 添加梯级，I0 接通时让 Q0 运转。缺料与低电保护始终有效。");
-      text($("ladderCost"), result.scanCost);
-      text($("pProgramState"), contexts[id].inputs.map(p => p.id + " " + p.name + " " + (read[p.id] ? "●" : "○")).join("　")
-        + "　Q0 " + (result.outputs.includes("Q0") ? "●" : "○"));
-      btn("ladder").disabled = !Ladder.programReady(id);
-      Ladder.render();
-    }
 
     function tone(from, to, duration, type = "sine") {
       if (!sound || !audio) return;
@@ -211,18 +189,16 @@
           view = action === "forest" ? "forest" : "mine";
           return render();
         }
-        if (action === "program") {
-          controlId = id;
-          Ladder.selectProgram(id);
-          $("pControl").showModal();
-          renderProgram();
-          return;
+        if (action === "program" || action === "adjust") return controls.open(id);
+        if (action === "recall") return $("pBreath").showModal();
+        if (action === "visit" || action === "observe" || action === "inhale") {
+          view = "mine";
+          return action === "visit" ? act("navigate", state.trace.path) : act(action);
         }
-        if (action === "preset" || action === "ladder") {
-          if (act("mode", { id: controlId, mode: action === "preset" ? "auto" : "ladder" })) dialog.close();
-          return;
+        if (action === "mode") {
+          const ctrl = state.controllers[id];
+          return act("mode", { id, mode: ctrl.mode === "off" ? ctrl.resume : "off" });
         }
-        if (action === "mode") return act("mode", { id, mode: state.controllers[id].mode === "off" ? "auto" : "off" });
         if (action === "speed" || action === "build") return act(action, id);
         if (action === "queue" || action === "clear") return act("queue", action === "queue" ? 5 : 0);
         if (action === "out" || action === "back") return act("move", destination(state, action));
@@ -472,6 +448,13 @@
     function lines(s) {
       const count = Sim.machines.filter(id => s.built[id]).length;
       text($("pCount"), count + " / 4 台");
+      const tip = $("pTip");
+      tip.hidden = !count;
+      if (count) text(tip, s.trace.active ? "点编程，把「测阵时暂停」加到采掘机和上料器。" :
+        s.built.feeder ? "试着让上料器留木发电。点编程，对比一分钟的出锭量。" :
+        s.built.drill ? "炼铁炉常断料？给采掘机试试「铁矿告急」。" :
+        s.built.logger ? "木材见底时，试试给采伐机装上「缺木先救急」。" :
+        "点编程 → 远行蓄电，看看多烧一块木能否让返程更稳。");
       // Actual consumption includes smelting and fabrication, not just fuel.
       const t = s.clock.elapsedMs;
       if (!history.length || t - history.at(-1).t >= 1000) {
@@ -499,9 +482,11 @@
         const toggle = node.querySelector('[data-do="mode"]');
         text(toggle, ctrl.mode === "off" ? "已关" : ctrl.mode === "ladder" ? "程序" : "自动");
         toggle.setAttribute("aria-pressed", ctrl.mode !== "off");
+        toggle.title = ctrl.mode !== "off" ? "暂停设备，保留进度" : ctrl.resume === "ladder" ? "恢复程序" : "恢复预设";
+        const reason = Control.reason(s, id);
         let status, pct = 0;
         if (ctrl.mode === "off") status = "已停用";
-        else if (ctrl.mode === "ladder" && !ctrl.on) status = "等待 Q0";
+        else if (ctrl.mode === "ladder" && !ctrl.on) status = reason;
         else if (id === "generator") {
           status = s.r.wood ? "已发 " + s.auto.burned * P.generator + " 电" : "缺少木材";
           pct = s.r.energy / 100;
@@ -528,6 +513,10 @@
             s.r.ore < 3 ? "缺铁矿" : s.r.wood <= s.settings.reserve ? "保留木材" : s.r.energy < 25 ? "低电保护" : "就绪";
           pct = s.heat ? 1 - s.heat / (s.built.blast ? P.furnace.duration / 2 : P.furnace.duration) : 0;
         }
+        const program = node.querySelector('[data-do="program"]');
+        program.title = reason || "编辑梯形图，对比 60 秒产出";
+        program.classList.toggle("installed", ctrl.mode === "ladder");
+        if (ctrl.prefer && ctrl.on) status += id === "drill" ? " · 先补矿" : " · 先快送";
         text(node.querySelector("small"), status);
         bar(node.querySelector("i"), pct);
       }
@@ -537,13 +526,90 @@
         (count === 4 ? "　·　免手动 " + stamp(s.independent) : ""));
     }
 
+    // The three arcs in the stone light up in the same order as the readings.
+    const seal = `<svg viewBox="-150 -150 300 300" fill="none" stroke="currentColor">
+      <circle r="123" stroke-width="8" stroke-dasharray="1 5.44"/>
+      <circle r="131"/><circle r="114"/><circle r="99" stroke-dasharray="48 4"/>
+      <g class="pt-wheel">${[7,3,5,1,0,4,2,6].map((sign,i) => `<g transform="rotate(${45*i})">
+        ${[0,1,2].map(k=> `<path transform="translate(0 ${-106+k*7})" stroke-width="4"
+          d="${sign & (1<<k) ? "M-17 0H17" : "M-17 0H-3M3 0H17"}"/>`).join("")}
+        <path d="M0 -136l5 10 -5 6 -5 -6z M0 -87v10 M32 -65l5 -12 8 -5 -1 -8 7 -7"/>
+        <circle cy="-77" r="2.2" fill="currentColor"/>
+      </g>`).join("")}</g>
+      <path d="M-34 -34H34V34H-34Z M-48 0L0 -48 48 0 0 48Z"/>
+      <path d="M0 -30a15 15 0 0 1 0 30a15 15 0 0 0 0 30a30 30 0 0 0 0 -60Z" fill="currentColor" fill-opacity=".42"/>
+      <circle r="30"/><circle cy="-15" r="4"/><circle cy="15" r="4" fill="currentColor"/>
+      <circle r="65" stroke-dasharray="3 5"/><circle r="47"/>
+      ${[0,120,240].map(a => `<path class="pt-arc" transform="rotate(${a})" d="M6 -73 A73 73 0 0 1 66 31" stroke-width="4"/>`).join("")}
+    </svg>`;
+    $("pSeal").innerHTML = seal;
+    $("pBreath").querySelector(".pt-vision").insertAdjacentHTML("afterbegin", seal);
+    function tracePanel(s) {
+      const t = s.trace;
+      $("pTrace").hidden = !t.path;
+      const here = t.path === s.path;
+      $("pSeal").hidden = !here || view !== "mine";
+      $("pScene").classList.toggle("pt-active", t.active);
+      if (!t.path) return;
+      $("pSeal").dataset.phase = t.first ? "done" : t.active ? "reading" : "found";
+      $("pSeal").querySelectorAll(".pt-arc").forEach((arc, i) => arc.classList.toggle("lit", i < t.samples));
+      const probe = s.built.probe;
+      const measured = t.samples === P.trace.pulses.length;
+      const blocked = Sim.interference(s);
+      const ready = probe && here && !t.first && !s.manual;
+      const time = Sim.travelTime(s, 0, t.path);
+      text($("ptKicker"), "地下 " + t.path.length + " 层　／　残阵 · 引气诀");
+      btn("visit").hidden = !!here || !!t.first;
+      text(btn("visit"), "前往 · " + fare(time));
+      btn("visit").disabled = frozen() || !!s.manual;
+      text($("ptTitle"), t.first ? "第一息" : t.linked ? "以灵触代窍" : measured ? "断电之后，阵纹仍亮着" :
+        probe ? "给残阵断一次电" : "矿壁里的一截玉环");
+      let info;
+      if (t.first) info = "维能感到一缕灵气了。气留在灵触里，机体依然靠木材供电。";
+      else if (!probe) info = "维取下一片阵石。等四台机器都能运转，用淬钢工具在装配台做一根刻纹探针。";
+      else if (t.active && blocked.length) info = "干扰 · " + blocked.join("、") +
+        "。让采掘机与上料器在测量时暂停" + (s.queue ? "，清空手动排炉" : "") + "。已取得的读数保留。";
+      else if (t.active) info = (t.linked ? "灵触已开，等待外气入窍" : "第 " + (t.samples + 1) + " 次测量") +
+        "　·　还需 " + seconds(P.trace.windowMs - t.ms);
+      else if (t.linked) info = "维把阵石接在传感线上。给它五秒安静的时间，让气进来，再合上这一窍。";
+      else if (measured) info = "三次都多出 3。阵石能导气，维却没有灵根。把探针接入胸腔，试着给自己造一个窍。" +
+        (s.r.iron < P.trace.contactIron ? "还缺 " + (P.trace.contactIron - s.r.iron) + " 铁锭，可以先让上料器恢复生产。" : "");
+      else info = "依次输入 8、4、0 电，每次要连续安静 5 秒。井下振动和炉火会打断测量。可编程避让，也可手动停机。";
+      text($("ptInfo"), info);
+      $("ptInfo").classList.toggle("pt-noise", t.active && !!blocked.length);
+      $("ptMeter").hidden = !probe;
+      html($("ptSamples"), P.trace.pulses.map((n,i) => `<div class="${i < t.samples ? "read" : ""}">${n} → ${i < t.samples ? n+P.trace.excess : "？"}</div>`).join(""));
+      bar($("ptProgress"), t.active ? t.ms / P.trace.windowMs : measured ? 1 : 0);
+      btn("observe").hidden = !ready || measured || t.active;
+      btn("link").hidden = !ready || !measured || t.linked;
+      text(btn("link"), "接入灵触 · " + P.trace.contactIron + " 铁锭");
+      btn("inhale").hidden = !ready || !t.linked || t.active;
+      btn("withdraw").hidden = !t.active;
+      btn("recall").hidden = !t.first;
+      for (const node of $("pTrace").querySelectorAll(".pt-actions button")) {
+        node.disabled = frozen();
+        if (node.dataset.do === "adjust") node.hidden = !ready || (measured && !t.linked);
+      }
+      btn("link").disabled = frozen() || s.r.iron < P.trace.contactIron;
+      if (t.first) text($("ptTime"), "硅基问道　／　序章终　　" + stamp(t.first));
+      if (t.active) {
+        $("pMineActions").hidden = true;
+        $("pWoodActions").hidden = true;
+        for (const node of root.querySelectorAll("#pRecipes button, #pSites button, #pRoute button, #pWoodActions button, #pMineActions button, #pMineHud button"))
+          node.disabled = true;
+        text($("pTask"), t.linked ? "引气入体" : "测量残阵");
+        text($("pWait"), blocked.length ? "受扰 · 检查下方读数" : seconds(P.trace.windowMs - t.ms));
+        bar($("pWorkBar"), t.ms / P.trace.windowMs);
+      }
+    }
+
     function render() {
       const s = state;
       inventory(s);
       scene(s);
       bench(s);
       lines(s);
-      if ($("pControl").open) renderProgram();
+      tracePanel(s);
       if (s.shutdown && !$("pRecovery").open) {
         if ($("pControl").open) $("pControl").close();
         $("pRecovery").showModal();
@@ -583,7 +649,8 @@
     bind();
     begin();
     global.setInterval(() => {
-      if (frozen() || document.hidden || $("pSettings").open || opening.active) return;
+      if (frozen() || document.hidden || $("pSettings").open || $("pControl").open || $("pBreath").open || opening.active) return;
+      const ended = !!state.trace.first;
       const job = state.manual;
       const swing = job?.path && !job.route && job.ms + STEP_MS >= Sim.tool(state).interval;
       Sim.advance(state, STEP_MS, (id, inputs) => Ladder.evaluateProgram(id, inputs));
@@ -591,6 +658,10 @@
       if (swing) { impact(false); tone(245, 48, 0.17, "triangle"); }
       if (state.clock.elapsedMs % 1000 === 0 || state.serial !== serial) save();
       render();
+      if (!ended && state.trace.first) {
+        $("pBreath").showModal();
+        tone(220, 660, 2.5);
+      }
     }, STEP_MS);
   }
 

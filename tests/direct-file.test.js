@@ -30,6 +30,7 @@ const pages = [
       "./src/grove-view.js",
       "./src/ui.js",
       "./src/production.js",
+      "./src/production-control.js",
       "./src/production-view.js",
       "./src/app.js",
     ],

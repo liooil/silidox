@@ -135,6 +135,7 @@
     travel: { forestMs: 500, tunnelMs: 750, watts: 1.5 },
     burn: 20,
     generator: 26,
+    trace: { depth: 6, windowMs: 5000, pulses: [8, 4, 0], excess: 3, contactIron: 6 },
     furnace: { duration: 6000, cost: { ore: 3, wood: 1, energy: 5 } },
     tools: [
       { name: "徒手", power: 0, interval: 1000, branch: 4, tree: 0, chop: 0 },
@@ -153,6 +154,7 @@
       drill: { name: "自动采掘机", cost: { wood: 18, stone: 64, iron: 20 }, effect: "在已开通的矿脉上连续复采" },
       feeder: { name: "自动上料器", cost: { wood: 12, stone: 60, iron: 12 }, effect: "铁矿入炉 · 优先保留发电用木" },
       steel: { name: "淬钢工具", level: 4, cost: { wood: 20, stone: 120, iron: 32 }, effect: "每击 6 点 · 每秒挥镐 2 次" },
+      probe: { name: "刻纹探针", cost: { wood: 16, stone: 96, iron: 36 }, effect: "淬钢导线穿过阵石，测量残阵的输入与输出" },
       blast: { name: "鼓风改造", cost: { wood: 24, stone: 110, iron: 20 }, effect: "炼铁每炉 6 秒 → 3 秒" },
       gears: { name: "双速传动组", cost: { wood: 32, stone: 210, iron: 50 }, effect: "采伐机、采掘机可切换至双速" },
     },

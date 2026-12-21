@@ -298,10 +298,10 @@ test("migrating old nine-site saves preserves the active job without inventing a
   assert.deepEqual(restore(below), below);
 });
 
-test("a new save runs both lines within twenty minutes, then sustains them without inputs", () => {
+function playOpening(upgrades) {
   let s = start();
   const order = ["pick", "stone", "generator", "logger", "kiln", "iron",
-    "drill", "feeder", "steel", "blast", "gears"];
+    "drill", "feeder", "steel", ...upgrades];
   const times = {};
   // Use only public actions, with a decision every 3.75 seconds. All outputs
   // must come from actual jobs, including the first charge and the first tools.
@@ -338,6 +338,7 @@ test("a new save runs both lines within twenty minutes, then sustains them witho
     act(s, "navigate", s.path.slice(0,-1));
   }
   for (let i = 0; i < 1200000 / STEP_MS; i++) {
+    if (s.built.probe) break;
     if (!(i % 15)) decide();
     S.advance(s);
     assert(!s.shutdown);
@@ -350,6 +351,11 @@ test("a new save runs both lines within twenty minutes, then sustains them witho
   }
   assert(times.generator < 180000 && times.logger < 300000);
   assert(times.iron < 600000 && times.feeder < 900000);
+  return { s, times };
+}
+
+test("a new save runs both lines within twenty minutes, then sustains them without inputs", () => {
+  const { s, times } = playOpening(["blast", "gears"]);
   assert(times.gears < 1200000);
   const before = { ...s.auto };
   S.advance(s, 300000);
@@ -359,4 +365,21 @@ test("a new save runs both lines within twenty minutes, then sustains them witho
   S.advance(s, 3600000);
   assert(!s.shutdown);
   for (const [key, amount] of Object.entries(s.r)) assert(amount >= 0 && amount <= P.capacity[key]);
+});
+
+test("the twenty-minute route reaches first breath on real stocks without needing a program", () => {
+  const { s } = playOpening(["probe"]);
+  assert(s.built.probe && s.trace.path && !s.path);
+  act(s, "navigate", s.trace.path);
+  S.advance(s, S.travelTime(s, 0, s.trace.path));
+  while (s.r.iron < P.trace.contactIron && s.clock.elapsedMs < 1200000 && !s.shutdown) S.advance(s);
+  for (const id of ["drill","feeder"]) act(s, "mode", {id, mode:"off"});
+  act(s, "observe");
+  S.advance(s, 21000);
+  assert.equal(s.trace.samples,3);
+  act(s, "link");
+  act(s, "inhale");
+  S.advance(s, 5000);
+  assert(s.trace.first > 0 && s.trace.first <= 1200000);
+  assert.deepEqual(restore(s),s);
 });

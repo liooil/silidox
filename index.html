@@ -37,6 +37,7 @@
                 <button data-do="forest">林地</button><button data-do="mineView">矿井</button>
               </div>
               <span id="pDepth"></span>
+              <div id="pSeal" aria-hidden="true" hidden></div>
               <div id="pWei"><img src="./assets/wei.svg" alt="维"><i data-icon="pick"></i></div>
               <div id="pRig" aria-hidden="true">
                 <svg viewBox="0 0 120 90">
@@ -79,6 +80,25 @@
               </div>
             </div>
           </div>
+          <section id="pTrace" class="p-panel" hidden>
+            <div class="pt-head"><span id="ptKicker"></span><button data-do="visit">前往</button></div>
+            <h2 id="ptTitle"></h2>
+            <blockquote>「息百工，虚一窍。气自外来，入而即阖。」</blockquote>
+            <div id="ptInfo"></div>
+            <div id="ptMeter" hidden>
+              <div id="ptSamples"></div>
+              <div class="p-meter"><i id="ptProgress"></i></div>
+            </div>
+            <div class="pt-actions">
+              <button data-do="observe" class="p-main">启动三次测量</button>
+              <button data-do="link" class="p-main"></button>
+              <button data-do="inhale" class="p-main">引气入体</button>
+              <button data-do="withdraw">断开探针</button>
+              <button data-do="adjust" data-id="drill">编程 · 采掘机</button>
+              <button data-do="adjust" data-id="feeder">编程 · 上料器</button>
+              <button data-do="recall">回看第一息</button>
+            </div>
+          </section>
           <div id="pKiln" class="p-panel" hidden>
             <div><strong>炼铁炉</strong><small>3 铁矿 + 1 木 + 5 电 → 1 铁锭</small></div>
             <div id="pHeat"><span></span><div class="p-meter"><i></i></div></div>
@@ -95,6 +115,7 @@
           <div class="p-panel p-lines">
             <div class="p-heading"><h2>自动化</h2><span id="pCount"></span></div>
             <div id="pMachines"></div>
+            <div id="pTip" hidden></div>
             <div id="pBalance" hidden></div>
             <div id="pTotals"></div>
           </div>
@@ -108,11 +129,39 @@
         <a id="pSwitch" href="./forest.html">打开独立试玩</a>
         <button data-do="reset">重新开始本局</button>
       </dialog>
-      <dialog id="pControl">
-        <div class="p-heading"><h2>设备控制</h2><button data-do="close">关闭</button></div>
-        <div id="pProgram"></div>
-        <div id="pProgramState"></div>
-        <button data-do="preset">恢复预设</button><button data-do="ladder">交给梯形图</button>
+      <dialog id="pControl" aria-labelledby="pcTitle">
+        <div class="p-heading"><h2 id="pcTitle"></h2><span>编辑中 · 游戏已暂停</span><button data-do="close">关闭</button></div>
+        <div class="pc-body">
+          <div class="pc-compose">
+            <div class="pc-tools"><b>试用方案</b><div id="pcTemplates"></div><button data-edit="basic">基础条件</button></div>
+            <div id="pcExample"></div>
+            <div id="pcDiff" aria-live="polite"></div>
+            <div class="pc-help">选条件，点「是 / 否」反转。同行条件要全部通过，控制同一动作的多行有一行接通即可。</div>
+            <div id="pcEditor"></div>
+            <div class="pc-tools"><button data-edit="or">＋ 新梯级（或）</button><button id="pcUndo" data-edit="undo">撤销</button></div>
+          </div>
+          <aside>
+            <b>当前信号</b><div id="pcSignals"></div>
+            <div id="pcDecision"></div><small id="pcGate"></small>
+            <h3>同一存档试跑</h3>
+            <div id="pcReport"></div>
+            <div id="pcVerdict"></div><small>不再手动操作。高亮处有变化，试跑不写入存档。</small>
+          </aside>
+        </div>
+        <footer><button data-edit="preset">恢复预设</button><button id="pcApply" class="p-main" data-edit="apply">应用并接管</button></footer>
+      </dialog>
+      <dialog id="pBreath" aria-labelledby="ptEnd">
+        <div class="pt-vision"><img src="./assets/wei.svg" alt="维"></div>
+        <div class="pt-words">
+          <small id="ptTime"></small>
+          <h2 id="ptEnd">第一息</h2>
+          <p>维没有肺。</p>
+          <p>它用自己烧出的铁，给胸腔留了一道缝。</p>
+          <p>一缕气从石壁游来。合上那道缝之后，石壁上的光熄了。胸腔里，还有一点亮着。</p>
+          <p>维第一次知道，古人说的「内」在哪里。</p>
+          <div>灵触已闭合　·　初次引气入体</div>
+          <button class="p-main" data-do="close">回到矿井，继续生产</button>
+        </div>
       </dialog>
       <dialog id="pRecovery">
         <img src="./assets/wei.svg" alt=""><h2>供电中断</h2>
@@ -661,6 +710,7 @@
     <script src="./src/grove-view.js"></script>
     <script src="./src/ui.js"></script>
     <script src="./src/production.js"></script>
+    <script src="./src/production-control.js"></script>
     <script src="./src/production-view.js"></script>
     <script src="./src/app.js"></script>
   </body>

@@ -2,7 +2,7 @@
 // run on the same 250 ms clock. No browser, storage or wall-clock dependencies.
 (function production(global) {
   const { STEP_MS, PRODUCTION: P, OPENING_ORIGINS } = global.SilidoxData;
-  const { tools, recipes, capacity, travel } = P;
+  const { tools, recipes, capacity, travel, trace } = P;
   const machines = ["generator", "logger", "drill", "feeder"];
   const preferences = {
     threshold: [20, 40, 65],
@@ -20,7 +20,7 @@
   const fast = (s, id) => s.built.gears && s.fast[id];
   const threshold = s => s.settings.threshold;
   const baseStats = () => ({ wood: 0, burned: 0, stone: 0, ore: 0, iron: 0 });
-  const controller = () => ({ mode: "auto", outputs: 0, cost: 0, on: false });
+  const controller = () => ({ mode: "auto", resume: "auto", outputs: 0, cost: 0, on: false, prefer: false });
 
   function createState() {
     return {
@@ -34,6 +34,7 @@
       controllers: Object.fromEntries(machines.map(id => [id, controller()])),
       sites: {}, position: 0,
       path: "", seams: [], damage: {}, manual: null, logger: null, drill: null,
+      trace: { path: "", active: false, ms: 0, samples: 0, linked: false, first: 0 },
       heat: 0, autoHeat: false, queue: 0, stats: baseStats(), auto: baseStats(),
       last: "", serial: 0, independent: 0, best: 0,
     };
@@ -170,18 +171,20 @@
   function nextSite(s, auto = false) {
     if (s.r.wood >= capacity.wood) return;
     const center = auto ? 0 : s.position;
+    const maximize = auto && !s.controllers.logger.prefer;
+    const minWork = auto ? (fast(s, "logger") ? 7000 : 14000) : 1500;
     let best;
     // Search outwards until even the fastest possible next site cannot win.
     for (let d = 0; ; d++) {
       for (const pos of d && d <= center ? [center - d, center + d] : [center + d]) {
         const item = site(s, pos, auto);
         if (!item.ready) continue;
-        if (!best || (auto ? item.amount / item.ms > best.amount / best.ms :
+        if (!best || (maximize ? item.amount / item.ms > best.amount / best.ms :
           item.ms < best.ms || (item.ms === best.ms && item.amount > best.amount))) best = item;
       }
       const next = (d + 1) * travel.forestMs;
-      if (best && (auto ? capacity.wood / (2 * next + (fast(s, "logger") ? 7000 : 14000)) <= best.amount / best.ms
-        : s.path.length * travel.tunnelMs + next + 1500 > best.ms)) return best;
+      const earliest = minWork + (auto ? 2 * next : s.path.length * travel.tunnelMs + next);
+      if (best && (maximize ? capacity.wood / earliest <= best.amount / best.ms : earliest > best.ms)) return best;
     }
   }
 
@@ -194,6 +197,7 @@
       case "iron": return !!s.built.kiln;
       case "drill": case "feeder": return s.level >= 3;
       case "steel": return s.level >= 3 && !!s.built.drill;
+      case "probe": return !!s.trace.path && s.level === 4 && machines.every(id => s.built[id]);
       case "blast": return !!s.built.feeder;
       case "gears": return s.level === 4 && !!s.built.logger;
       default: return false;
@@ -312,6 +316,11 @@
       if (!s.seams.includes(v.path)) s.seams.push(v.path);
       s.path = v.path;
       s.manual = null;
+      if (!s.trace.path && v.depth === trace.depth) {
+        s.trace.path = v.path;
+        note(s, "石缝里露出一截刻着字的玉环。维拾起了一片脱落的阵石。");
+        return;
+      }
     }
     note(s, !stone && !ore ? "已打通第 " + v.depth + " 层　库存已满" :
       (auto ? "采掘机" : "采出") + (stone ? "　石材 +" + stone : "") + (ore ? "　铁矿 +" + ore : ""));
@@ -342,6 +351,59 @@
     return true;
   }
 
+  function interference(s) {
+    const sources = [];
+    if (running(s, "drill")) sources.push("采掘机振动");
+    if (s.heat) sources.push("炉火未熄");
+    if (s.queue) sources.push("手动排炉");
+    return sources;
+  }
+
+  function traceCommand(s, action) {
+    const t = s.trace;
+    if (!s.built.probe || !t.path || s.path !== t.path || s.manual || t.first) return false;
+    if (action === "withdraw") {
+      if (!t.active) return false;
+      t.active = false;
+      t.ms = 0;
+      return true;
+    }
+    if (t.active) return false;
+    if (action === "link") {
+      if (t.samples !== trace.pulses.length || t.linked || s.r.iron < trace.contactIron) return false;
+      s.r.iron -= trace.contactIron;
+      t.linked = true;
+      note(s, "阵石嵌入胸腔。维把探针接到了自己的感知线上。");
+      return true;
+    }
+    if (action === "observe" ? t.samples >= trace.pulses.length : !t.linked) return false;
+    t.active = true;
+    s.independent = 0;
+    return true;
+  }
+
+  // The sensor circuit is isolated from the battery. Only its test pulses
+  // cost charge. An excess on the meter cannot power the machines.
+  function traceTick(s, blocked) {
+    const t = s.trace;
+    if (blocked) {
+      t.ms = 0;
+      return;
+    }
+    t.ms += STEP_MS;
+    if (t.ms < trace.windowMs) return;
+    t.ms = 0;
+    if (t.linked) {
+      t.first = s.clock.elapsedMs;
+      t.active = false;
+      note(s, "灵触闭合。维第一次感到了一缕来自体外的气。");
+      return;
+    }
+    const input = trace.pulses[t.samples++];
+    note(s, "残阵复测　输入 " + input + "　输出 " + (input + trace.excess));
+    if (t.samples === trace.pulses.length) t.active = false;
+  }
+
   function command(s, action, value) {
     if (action === "completeOpening") {
       if (s.origin.openingViewed) return false;
@@ -362,6 +424,8 @@
       note(s, "应急电容已放电　电量 +10");
       return true;
     }
+    if (["observe", "link", "inhale", "withdraw"].includes(action)) return traceCommand(s, action);
+    if (s.trace.active && ["build", "move", "navigate", "wood", "mine"].includes(action)) return false;
     if (action === "build") {
       if (s.manual || !canBuild(s, value) || !affordable(s, recipes[value].cost)) return false;
       return travelTime(s) ? dispatch(s, { build: value }) : build(s, value);
@@ -374,10 +438,12 @@
     if (action === "mode") {
       if (!value || !machines.includes(value.id) || !s.built[value.id] ||
           !["off", "auto", "ladder"].includes(value.mode)) return false;
-      if (value.mode === "off" && value.id === "logger") s.logger = null;
-      s.controllers[value.id].mode = value.mode;
-      s.controllers[value.id].on = false;
-      s.controllers[value.id].cost = 0;
+      const ctrl = s.controllers[value.id];
+      ctrl.mode = value.mode;
+      if (ctrl.mode !== "off") ctrl.resume = ctrl.mode;
+      ctrl.prefer = false;
+      ctrl.on = false;
+      ctrl.cost = 0;
       return true;
     }
     if (action === "speed" && s.built.gears && own(s.fast, value)) {
@@ -420,7 +486,13 @@
   // The controller asks for work. The machine retains responsibility for fuel,
   // the physical cycle time and the safety cut-out, including in program mode.
   function signals(s, id) {
-    const common = { 0: false, 1: true, I1: s.r.energy >= 25, I2: s.r.wood > s.settings.reserve };
+    const common = {
+      0: false, 1: true, I1: s.r.energy >= 25, I2: s.r.wood > s.settings.reserve,
+      I3: !!(s.position || s.path || s.manual?.route), I4: s.r.energy >= 50,
+      I5: s.r.wood >= 12, I6: s.trace.active, I7: s.r.ore >= 18,
+      I8: s.r.energy <= 20, I9: s.r.wood >= 48, I10: !!s.manual?.path && !s.manual.route,
+      I11: s.r.iron >= 32, I12: s.r.energy >= 70,
+    };
     const requests = {
       generator: s.r.energy <= threshold(s),
       logger: s.r.wood < s.settings.stock,
@@ -438,6 +510,7 @@
         if (s.clock.elapsedMs % 1000 !== 0) continue;
         const result = evaluate?.(id, signals(s, id));
         ctrl.on = !!result?.ok && !!result.outputs?.includes("Q0");
+        ctrl.prefer = (id === "drill" || id === "logger") && !!result?.ok && !!result.outputs?.includes("Q1");
         ctrl.cost = clamp(result?.scanCost, 1000);
       } else {
         ctrl.on = ctrl.mode === "auto" && signals(s, id).I0;
@@ -450,6 +523,10 @@
   }
 
   function drillTarget(s) {
+    if (s.controllers.drill.prefer) {
+      const iron = bestVein(s, "ore", true);
+      if (iron) return iron;
+    }
     const choice = s.settings.priority;
     const mixed = choice === "mixed";
     const first = mixed ? (s.controllers.drill.outputs % 3 === 0 ? "stone" : "ore") : choice;
@@ -471,6 +548,8 @@
     let watts = P.idleWatts;
     if (s.manual?.route) watts = travel.watts;
     else if (s.manual) watts = s.manual.path ? P.miningWatts : P.harvestWatts;
+    if (s.trace.active && !interference(s).length)
+      watts += (trace.pulses[s.trace.samples] || 0) * 1000 / trace.windowMs;
     if (running(s, "logger")) watts += fast(s, "logger") ? 0.75 : 0.375;
     if (running(s, "drill")) watts += fast(s, "drill") ? 2.5 : 1.25;
     for (const id of machines) watts += s.controllers[id].cost * 0.002;
@@ -514,14 +593,18 @@
       if (smelt(s, false)) s.queue--;
     } else if (!s.heat && c.feeder.on) smelt(s, true);
 
+    const blocked = s.trace.active && interference(s).length > 0;
     s.r.energy = Math.max(0, s.r.energy - load(s) * STEP_MS / 1000);
     if (s.r.energy === 0) {
       s.shutdown = true;
+      s.trace.active = false;
+      s.trace.ms = 0;
       s.independent = 0;
       note(s, "电量耗尽　作业进度已保留");
       return;
     }
 
+    if (s.trace.active) traceTick(s, blocked);
     if (s.manual?.route) walk(s, s.manual);
     else if (s.manual?.path) mine(s, s.manual, false);
     else if (s.manual) harvest(s, s.manual, false);
@@ -537,7 +620,7 @@
       }
     }
     if (machines.every(id => s.built[id] && c[id].mode !== "off" && c[id].outputs) &&
-        !s.manual && !s.queue && (!s.heat || s.autoHeat)) {
+        !s.trace.active && !s.manual && !s.queue && (!s.heat || s.autoHeat)) {
       s.independent += STEP_MS;
       s.best = Math.max(s.best, s.independent);
     } else s.independent = 0;
@@ -550,6 +633,9 @@
 
   function objective(s) {
     if (s.shutdown) return "停机保护。用应急电容恢复供电，所有进度都在。";
+    if (s.trace.first) return "维已感到第一缕灵气。生产线仍在运转，可以继续探索，或回看这一息。";
+    if (s.trace.active) return interference(s).length ? "读数受扰。让采掘机和上料器暂停，等炉火熄灭。采木和供电可以继续。" :
+      s.trace.linked ? "铁线握着那一窍。等一缕气走进来。" : "探针正逐次减小输入。第三次，维会切断探针电源。";
     if (!s.stats.wood) return "电量告急。先拾取树枝，再烧掉 1 木发电。";
     if (!s.stats.burned) return "烧掉 1 木换 20 电，剩下的木材用来做木镐。";
     if (s.r.energy < 16 && (!s.built.generator || !s.r.wood || s.controllers.generator.mode !== "auto"))
@@ -566,9 +652,11 @@
     if (!s.built.drill) return "采掘机会把往返时间算进产量，自动挑选高效矿脉。";
     if (!s.built.feeder) return "装上自动上料器，让采出的铁矿直接进炉。";
     if (s.level < 4) return "让两条线自己运转。用产出的铁锭淬钢，提高破岩效率。";
-    if (!s.built.blast) return "铁矿积压时，鼓风改造能让炼铁炉的吞吐量翻倍。";
-    if (!s.built.gears) return "继续深挖或复采，装上双速传动组，加快两条生产线。";
-    return "工具已升至淬钢。可调整机器速度、木材留量和矿种，观察产出。";
+    if (!s.trace.path) return "下到地下 " + trace.depth + " 层。采掘机在岩壁后探到了一个空腔。";
+    if (!s.built.probe) return "在装配台做一根刻纹探针。用自己的钢线，读懂石壁上的引气诀。";
+    if (s.path !== s.trace.path) return "带着探针回到第 " + trace.depth + " 层的残阵。点残阵旁的「前往」可沿原路抵达。";
+    if (s.trace.samples < trace.pulses.length) return "启动测量。给采掘机和上料器加上「测量时暂停」，木气化炉继续供电。";
+    return s.trace.linked ? "灵触已接入。按石壁上的口诀，试着引气入体。" : "没有输入时仍有输出。照着引气诀，把阵石和探针接入自己的感知线。";
   }
 
   // Persist one parent index and one direction per tunnel, so a long shaft
@@ -606,8 +694,10 @@
       if (!ctrl) continue;
       const c = s.controllers[id];
       c.mode = ["ladder", "off", "auto"].includes(ctrl.mode) ? ctrl.mode : "auto";
+      c.resume = c.mode === "off" ? (ctrl.resume === "ladder" ? "ladder" : "auto") : c.mode;
       c.outputs = count(ctrl.outputs);
       c.on = c.mode !== "off" && !!ctrl.on;
+      c.prefer = c.mode === "ladder" && (id === "logger" || id === "drill") && !!ctrl.prefer;
       c.cost = c.mode === "ladder" ? count(ctrl.cost, 1000) : 0;
     }
     if (s.built.gears) for (const id of Object.keys(s.fast)) s.fast[id] = !!raw.fast?.[id];
@@ -636,6 +726,7 @@
       }
     }
     s.seams = [...known];
+    s.trace.path = s.seams.find(p => p.length === trace.depth) || "";
     if (known.has(raw.path) && !(Array.isArray(raw.sites) && coordinate(raw.manual?.pos))) {
       s.path = raw.path;
       s.position = 0;
@@ -683,6 +774,15 @@
       s.heat = time(raw.heat, P.furnace.duration);
       s.autoHeat = !!s.heat && !!raw.autoHeat;
     }
+    if (s.built.probe && s.trace.path && raw.trace) {
+      const t = s.trace;
+      t.samples = count(raw.trace.samples, trace.pulses.length);
+      t.linked = t.samples === trace.pulses.length && !!raw.trace.linked;
+      t.first = t.linked ? time(raw.trace.first, s.clock.elapsedMs) : 0;
+      t.active = !s.shutdown && !s.manual && t.path === s.path && !t.first && !!raw.trace.active &&
+        (t.linked || t.samples < trace.pulses.length);
+      if (t.active) t.ms = time(raw.trace.ms, trace.windowMs - STEP_MS);
+    }
     s.independent = time(raw.independent);
     s.best = time(raw.best);
     s.serial = count(raw.serial);
@@ -693,6 +793,6 @@
   global.SilidoxProduction = Object.freeze({
     createState, packState, normalizeState, advance, command, canBuild, affordable, canSmelt,
     tool, vein, travelTime, site, nextSite, impactTime, remaining, bestVein, drillTarget,
-    objective, signals, running, load, machines, preferences, fitsBatch,
+    objective, interference, signals, running, load, machines, preferences, fitsBatch,
   });
 })(globalThis);

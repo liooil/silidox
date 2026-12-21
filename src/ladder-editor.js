@@ -43,6 +43,7 @@ function initLadderEditor(elements, options = {}) {
   syncNextRungId(ladder);
   selectedNode = firstSelectable(ladder);
   compiled = compileLadder(ladder);
+  if (!elements) return;
   populateInspectorOptions();
   wireEditorEvents();
   renderEditor(currentSignals());
@@ -900,7 +901,10 @@ function selectProgram(programId) {
 }
 
 function evaluateProgram(programId, sensors) {
-  const program = programStore?.programs?.[programId] ?? [];
+  return evaluateDraft(programId, programStore?.programs?.[programId] ?? [], sensors);
+}
+
+function evaluateDraft(programId, program, sensors) {
   const compiledProgram = compileLadder(program, programId);
   return {
     ok: compiledProgram.ok,
@@ -908,6 +912,22 @@ function evaluateProgram(programId, sensors) {
     outputs: compiledProgram.ok ? evaluateRungs(sensors, compiledProgram) : [],
     scanCost: compiledProgram.ok ? programScanCost(program) : 0,
   };
+}
+
+// The production editor owns a draft. Commit only after an explicit apply.
+function installProgram(programId, program) {
+  if (!Object.hasOwn(CONTROL_CONTEXTS, programId)) return false;
+  const result = compileLadder(program, programId);
+  if (!result.ok || !result.rungs.length) return false;
+  const programs = { ...programStore.programs, [programId]: normalizeLadder(program, programId) };
+  const next = { ...programStore, programs };
+  localStorage.setItem(storageKey, JSON.stringify(next));
+  programStore = next;
+  if (currentProgramId === programId) {
+    ladder = programs[programId];
+    compiled = compileLadder(ladder);
+  }
+  return true;
 }
 
 function programScanCost(program) {
@@ -939,6 +959,8 @@ global.SilidoxLadder = Object.freeze({
   init: initLadderEditor,
   selectProgram,
   evaluateProgram,
+  evaluateDraft,
+  installProgram,
   programReady,
   exportPrograms,
   getProgramStore,
