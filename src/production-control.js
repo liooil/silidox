@@ -3,6 +3,7 @@
   const { PRODUCTION: P } = global.SilidoxData;
   const S = global.SilidoxProduction;
   const R = global.SilidoxRules;
+  const W = global.SilidoxWorkshop;
   const L = global.SilidoxLadder;
   const outputs = {
     generator: ["点火发电"],
@@ -42,6 +43,7 @@
     ],
   };
   const gates = {
+    woodbot: "信号取本机库存。每木补 12 电，最多 24 电。采石需 8 电，采木耗电为 0 表示航程内暂无空位。工单会先扣料，完工后再判断规则。",
     generator: "每次消耗 1 木，电池至少要空出 26 电。",
     logger: "送达偏好只影响下一趟，当前作业保留进度。木材满仓停机。",
     drill: "低于 15 电或整批放不下时停机。优先矿种从下一趟生效。",
@@ -64,7 +66,7 @@
 
   // Old ladder saves continue running until the player applies a conversion.
   // Combine Q1 with Q0 so preference alone never starts a stopped machine.
-  const demandText = { generator: "energy <= threshold", logger: "wood < stock", drill: "energy >= 15", feeder: "ore >= 3" };
+  const demandText = { generator: "energy <= threshold", logger: "wood < stock", drill: "energy >= 15", feeder: "ore >= 3", woodbot: "energy < 12" };
   function fromLadder(id, rows) {
     const source = [demandText[id], "energy >= 25", "wood > reserve", "away", "energy >= 50",
       "wood >= 12", "measuring", "ore >= 18", "energy <= 20", "wood >= 48", "mining", "iron >= 32", "energy >= 70"];
@@ -88,10 +90,14 @@
   }
 
   function basic(id) {
+    if (id === "woodbot") return { device: id, version: 1, initial: "s0", states: [
+      { id: "s0", name: "作业", transitions: [], rules: [{ when: R.parse(id, demandText[id]), action: "refuel" }] },
+    ] };
     return fromLadder(id, makeProgram(["0"]));
   }
 
   function examples(id) {
+    if (id === "woodbot") return [];
     const list = recipes[id].map(([name, hint, spec]) => ({ name, hint, make: () => fromLadder(id, makeProgram(spec)) }));
     function cycle(first, second, enter, exit, normalAction, urgentAction) {
       const state = (key, name, condition, to, action) => ({
@@ -123,32 +129,45 @@
     return R.validate(copy.device, copy, functions);
   }
 
-  function current(s, id) {
-    const ctrl = s.controllers[id];
+  function controller(s, id, unit) {
+    return id === "woodbot" ? W.botAt(s, unit) : s.controllers[id];
+  }
+  function mode(s, id, unit) {
+    if (id !== "woodbot") return s.controllers[id].mode;
+    const bot = W.botAt(s, unit);
+    return bot.enabled ? "rules" : bot.program ? "off" : "manual";
+  }
+  function current(s, id, unit) {
+    const ctrl = controller(s, id, unit);
+    if (id === "woodbot") return W.find(s, ctrl.program)?.code.states.find(st => st.id === ctrl.state);
     return s.programs[id]?.states.find(st => st.id === ctrl.state);
   }
 
   function describe(id, state, hit) {
     if (hit === null) return "等待首次扫描";
     if (hit < 0) return "无匹配 · 待机";
-    return "规则 " + (hit + 1) + " · " + R.schema(id).actions[state.rules[hit].action];
+    const row = state.rules[hit];
+    return "规则 " + (hit + 1) + " · " + R.schema(id).actions[row.action] +
+      (row.drawing ? " · " + P.workshop.drawings[row.drawing].name : "");
   }
 
-  function experiment(s, id, draft, functions) {
+  function experiment(s, id, draft, functions, target = {}) {
     const copy = S.normalizeState(S.packState(s));
     copy.clock.paused = false;
+    const { unit, ref, name } = target;
+    const initial = controller(s, id, unit);
+    const ctrl = controller(copy, id, unit);
     const legacy = Array.isArray(draft);
     if (legacy) S.command(copy, "mode", { id, mode: "ladder" });
-    else if (draft && !S.command(copy, "install", { id, program: draft, functions })) throw Error("草稿无法安装");
+    else if (draft && !S.command(copy, "install", { id, program: draft, functions, unit, ref, name })) throw Error("草稿无法安装");
     let fault = "";
     const timeline = [];
     let last;
     function record() {
-      const ctrl = copy.controllers[id];
       if (ctrl.fault && !fault) fault = ((copy.clock.elapsedMs - s.clock.elapsedMs) / 1000) + " 秒 · " + ctrl.fault;
-      if (ctrl.mode !== "rules" || last === ctrl.state) return;
+      if (mode(copy,id,unit) !== "rules" || last === ctrl.state) return;
       last = ctrl.state;
-      timeline.push({ time: (copy.clock.elapsedMs - s.clock.elapsedMs) / 1000, name: current(copy, id).name });
+      timeline.push({ time: (copy.clock.elapsedMs - s.clock.elapsedMs) / 1000, name: current(copy, id, unit).name });
     }
     record();
     const evaluate = (machine, signals) => machine === id && legacy ?
@@ -157,9 +176,15 @@
     for (let time = 0; time < 60000 && !copy.shutdown; time += global.SilidoxData.STEP_MS) {
       S.advance(copy, global.SilidoxData.STEP_MS, evaluate);
       record();
-      if (firstBatch === null && copy.controllers[id].outputs > s.controllers[id].outputs)
+      if (firstBatch === null && ctrl.outputs > initial.outputs)
         firstBatch = (copy.clock.elapsedMs - s.clock.elapsedMs) / 1000;
     }
+    if (id === "woodbot") return {
+      timeline, fault, firstBatch, energy: W.charge(ctrl), wood: ctrl.r.wood, stoneLeft: ctrl.r.stone,
+      timber: ctrl.timber - initial.timber, stone: ctrl.mined - initial.mined,
+      burned: ctrl.burned - initial.burned, completed: ctrl.completed - initial.completed,
+      status: W.status(ctrl), shutdown: copy.shutdown, elapsed: (copy.clock.elapsedMs - s.clock.elapsedMs) / 1000,
+    };
     return {
       timeline, fault, firstBatch, energy: +copy.r.energy.toFixed(1), wood: copy.r.wood,
       timber: copy.stats.wood - s.stats.wood, burned: copy.stats.burned - s.stats.burned,
@@ -169,7 +194,7 @@
     };
   }
 
-  const modeName = mode => ({ auto: "预设", rules: "已装程序", ladder: "旧程序", off: "停用" })[mode];
+  const modeName = mode => ({ auto: "预设", rules: "已装程序", ladder: "旧程序", off: "停用", manual: "手动" })[mode];
   const label = (s, id, pin) => {
     if (pin === "0" || pin === "1") return pin === "0" ? "始终为假" : "始终为真";
     if (pin === "I2") return "木材 > " + s.settings.reserve + "（留量）";
@@ -200,6 +225,6 @@
 
   global.SilidoxControl = Object.freeze({
     contexts, makeProgram, recipes, quiet, experiment, reason, modeName, gates,
-    fromLadder, demandText, basic, examples, addQuiet, current, describe,
+    fromLadder, demandText, basic, examples, addQuiet, current, describe, mode,
   });
 })(globalThis);

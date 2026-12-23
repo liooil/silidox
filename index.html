@@ -57,6 +57,7 @@
                 </svg>
               </div>
               <div id="pGain" aria-hidden="true"></div>
+              <div id="pwScene" aria-hidden="true"></div>
               <div id="pSites"></div>
               <div id="pMineHud"><button data-do="parent">↑ 上一层</button><samp id="pPath"></samp></div>
             </div>
@@ -105,11 +106,54 @@
             <button data-do="smelt">炼 1 炉</button><button data-do="queue">排 5 炉</button><button data-do="clear">清队</button>
           </div>
           <div class="p-feedback"><span>回执</span><output id="pLast" aria-live="polite"></output></div>
+          <section id="pwDesk" class="p-panel" hidden>
+            <div class="p-heading"><h2>施工单位</h2><span id="pwCount"></span></div>
+            <div id="pwFleet" aria-label="选择木机"></div>
+            <div id="pwDetail" hidden>
+              <div class="pw-unit">
+                <div id="pwPortrait"></div>
+                <div class="pw-info">
+                  <div><b id="pwName"></b><span id="pwLocation"></span></div>
+                  <div id="pwStatus"></div>
+                  <div class="p-meter"><i id="pwProgress"></i></div>
+                </div>
+                <div id="pwStock"></div>
+              </div>
+              <div class="pw-row">
+                <label>控制程序 <select id="pwProgram"></select></label>
+                <button id="pwToggle"></button><button id="pwEdit">编程</button><button id="pwNew">新建程序</button>
+                <span id="pwRule"></span>
+              </div>
+              <div class="pw-row" id="pwOrders">
+                <button id="pwSupply">装入 1 木</button>
+                <button data-order="refuel">烧木补能</button>
+                <button data-order="gatherWood">采木</button><button data-order="gatherStone">采石</button>
+                <button data-order="unloadWood">交付木材</button><button data-order="unloadStone">交付石材</button>
+              </div>
+              <small id="pwRates"></small>
+            </div>
+            <div class="pw-loghead">运行记录 <small>按营地时钟</small></div>
+            <div id="pwLog" tabindex="0"></div>
+          </section>
         </section>
         <aside>
           <div class="p-panel p-bench">
             <div class="p-heading"><h2>装配台</h2><span id="pTool"></span></div>
             <div id="pRecipes"></div>
+            <section id="pwBench" hidden>
+              <div class="pw-pair">
+                <label>图纸<select id="pwDrawing"></select></label>
+                <label>施工单位<select id="pwBuilder"></select></label>
+              </div>
+              <div id="pwOptions" class="pw-pair">
+                <label>初始装载<select id="pwLoad"></select></label>
+                <label>控制程序<select id="pwPlan"></select></label>
+              </div>
+              <small id="pwDesc"></small>
+              <div id="pwCost" class="p-cost"></div>
+              <div class="pw-submit"><span id="pwReason"></span><button id="pwBuild">装配</button></div>
+              <button id="pwFocus" hidden></button>
+            </section>
             <div id="pBuilt"></div>
           </div>
           <div class="p-panel p-lines">
@@ -157,6 +201,9 @@
         <div class="p-heading"><h2 id="pcTitle"></h2><span>编辑中 · 游戏已暂停</span><button data-do="close">关闭</button></div>
         <div class="pc-body">
           <div class="pc-compose">
+            <label id="pcProgram" hidden>程序名 <input id="pcProgramName" maxlength="16" autocomplete="off">
+              <small>同名程序共用一份规则，应用后从启动状态运行。在途工单照常完成。</small>
+            </label>
             <div class="pc-tools"><b>试用</b><div id="pcTemplates"></div><button data-edit="basic">基础规则</button></div>
             <div id="pcExample"></div>
             <div id="pcDiff" aria-live="polite"></div>
@@ -735,10 +782,12 @@
     <script src="./src/grove-view.js"></script>
     <script src="./src/ui.js"></script>
     <script src="./src/production-rules.js"></script>
+    <script src="./src/production-workshop.js"></script>
     <script src="./src/production.js"></script>
     <script src="./src/production-control.js"></script>
     <script src="./src/production-graph.js"></script>
     <script src="./src/production-editor.js"></script>
+    <script src="./src/production-workshop-view.js"></script>
     <script src="./src/production-view.js"></script>
     <script src="./src/app.js"></script>
   </body>

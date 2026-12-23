@@ -331,6 +331,9 @@ body:has(.production) { background:radial-gradient(ellipse at 25% 0%, #14201d 0%
 .pc-expression input {width:100%;font-family:monospace}
 .pc-expression small {display:block;margin-top:4px}
 .pc-body aside {min-width:0;background:#0a1512;border-left:1px solid var(--rule);padding:18px;overflow-wrap:anywhere}
+@media(min-width:821px) and (min-height:550px) {
+  .pc-body aside {position:sticky;align-self:start;top:60px;max-height:calc(92dvh - 126px);overflow:auto}
+}
 .pc-body aside h3 {font-size:14px;margin:14px 0 5px}
 #pcSignals,#pcDecision,#pcVerdict,#pcTimeline {font-size:12px;margin:6px 0;color:#c2d2c8}
 #pcDecision {color:var(--sand);border-top:1px solid var(--rule);padding-top:8px}
@@ -496,4 +499,66 @@ body:has(.production) { background:radial-gradient(ellipse at 25% 0%, #14201d 0%
   #pfTree button output {margin-left:auto;font-size:13px}
   #pfTree button small {font-size:11px}
   #pfTree .pf-branch:has(.pf-branch .pf-branch .pf-branch .pf-branch) .pf-children {margin-left:5px}
+}
+
+/* Assembly drawings and local machine telemetry */
+#pwBench {padding:12px 15px;background:linear-gradient(120deg,#29261e85,#17251f);border-block:1px solid #494838}
+.pw-pair {display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:8px}
+.pw-pair label,#pwDetail label {min-width:0;font-size:12px;color:#c1cfc4}
+#pwBench select,#pwDetail select {min-width:0;font-size:13px;padding:4px 8px;background:#101c19}
+#pwBench select {display:block;width:100%;margin-top:2px}
+#pwDesc {display:block;line-height:1.6}
+#pwCost {margin:7px 0}
+.pw-submit,.pw-row,.pw-unit,.pw-loghead,#pcProgram {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.pw-submit {justify-content:space-between;color:var(--sand);font-size:12px}
+#pwBuild:enabled,#pwEdit:enabled {background:#314a34;color:#ccf5b5;border-color:#597956}
+#pwBuild,#pwDesk button {padding:4px 10px;font-size:13px;min-height:31px}
+#pwFocus {display:block;margin-top:8px;width:100%;background:#0c1914;font-size:12px;color:#b5e2c0}
+#pwFleet {display:flex;gap:6px;overflow-x:auto;padding:11px 16px 0}
+#pwFleet:empty {display:none}
+#pwFleet button {flex:none}
+#pwFleet button:before {content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:#71877c;margin:0 7px 2px 0}
+#pwFleet button.busy:before {background:#a6e8a4;box-shadow:0 0 6px #9ef597}
+#pwFleet button.wait:before {background:#ffa96e}
+#pwFleet [aria-pressed=true] {border-color:#b79b69;color:#ffe1ad;background:#362e20}
+#pwDetail {padding:10px 16px 12px}
+.pw-unit {gap:14px;background:linear-gradient(120deg,#202d25,#0b1815);border-radius:6px;padding:12px}
+#pwPortrait {width:72px;flex:none}
+#pwPortrait svg,#pwScene svg {display:block;width:100%}
+#pwScene {position:absolute;inset:0;pointer-events:none}
+#pwScene>span {width:8%;max-width:67px;position:absolute;transform:translateX(-50%);bottom:19%;filter:drop-shadow(0 2px 3px #000a)}
+#pwScene b {position:absolute;bottom:92%;left:50%;transform:translateX(-50%);font:12px var(--font-mono);background:#1e1c15e6;color:#ffdf9a;border-radius:4px;padding:1px 4px}
+@media(prefers-reduced-motion:no-preference) {
+  .busy .pw-head {animation:pw-bob 540ms alternate infinite ease-in-out}
+  @keyframes pw-bob {to{transform:translate(1px,-4px)}}
+}
+.pw-info {flex:1;min-width:140px}
+#pwName {color:#ffdb9c}
+#pwLocation {margin-left:12px;font-size:12px;color:#c2d4c6}
+#pwStatus {font-size:13px;margin:3px 0 8px;color:var(--leaf)}
+#pwStatus.pw-low {color:#ffb584}
+#pwStock {display:grid;grid-template-columns:repeat(2,1fr);gap:5px 18px;font-size:12px;color:#acbdb2}
+#pwStock span {white-space:nowrap}
+#pwStock .p-svg {width:19px;height:19px;margin-right:3px}
+#pwStock b {font-size:15px;color:#e8f1e7}
+.pw-row {margin-top:10px}
+#pwProgram {max-width:152px}
+#pwRule {font-size:12px;overflow-wrap:anywhere;color:#b6ddc9}
+#pwRates {display:block;margin-top:8px}
+.pw-loghead {padding:8px 16px;border-block:1px solid var(--rule);font-weight:bold;font-size:13px}
+.pw-loghead small {font-weight:400}
+#pwLog {max-height:148px;overflow:auto;background:#0c1614;padding:4px 16px;font-size:12px;color:#bcd0c5}
+#pwLog div {display:grid;grid-template-columns:54px 68px 1fr;gap:6px;padding-block:4px}
+#pwLog time {font-family:var(--font-mono);color:#829d91}
+#pwLog b {color:var(--sand);font-weight:400}
+#pwLog span {overflow-wrap:anywhere}
+#pcProgram input {width:130px}
+#pcProgram small {flex:1 1 200px}
+@media(max-width:650px) {
+  #pwStock {width:100%;display:flex;gap:6px;justify-content:space-between;flex-wrap:wrap}
+  #pwPortrait {width:55px}
+  #pwDetail {padding:10px}
+  #pwScene>span {width:10%;bottom:25%}
+  #pwLog div {grid-template-columns:43px 54px 1fr}
+  #pwDesk button {font-size:12px;padding:4px 8px}
 }

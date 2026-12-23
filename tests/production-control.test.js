@@ -10,7 +10,7 @@ function play() {
     getItem: key => storage.get(key) ?? null,
     setItem: (key, value) => storage.set(key, value),
   } });
-  for (const name of ["data", "ladder-editor", "production-rules", "production", "production-control"]) {
+  for (const name of ["data", "ladder-editor", "production-rules", "production-workshop", "production", "production-control"]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "../src/" + name + ".js"), "utf8"), ctx);
   }
   const { SilidoxProduction: S, SilidoxLadder: L, SilidoxControl: C, SilidoxData: { PRODUCTION: P } } = ctx;

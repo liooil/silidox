@@ -104,7 +104,10 @@
 
     const controls = global.SilidoxProductionEditor.create({
       getState: () => state, storageKey: key + ".ladder",
-      commit: (id, program, functions) => program ? act("install", { id, program, functions }) : act("mode", { id, mode: "auto" }),
+      commit: (id, program, functions, target) => program ? act("install", { id, program, functions, ...target }) : act("mode", { id, mode: "auto" }),
+    });
+    const workshop = global.SilidoxWorkshopView.create({
+      getState: () => state, act, controls, icon, stamp, html, text, bar, frozen: () => frozen(),
     });
 
     function tone(from, to, duration, type = "sine") {
@@ -177,7 +180,10 @@
         }
         if (action === "reset") {
           if (!global.confirm("重开这局生产进度？设备程序、旧版存档和另一入口的存档都会保留。")) return;
-          state = { ...Sim.createState(), programs: state.programs, functions: state.functions };
+          const next = Sim.createState();
+          next.workshop.programs = state.workshop.programs;
+          state = { ...next, programs: state.programs, functions: state.functions };
+          workshop.reset();
           view = "forest";
           history = [];
           serial = 0;
@@ -329,6 +335,11 @@
           route.pos ? "前往林地 " + route.pos + " 格" : "返回营地";
         detail = "还需 " + fare(left);
         progress = 1 - left / route.total;
+      } else if (job?.assembly) {
+        const j = job.assembly;
+        task = "维 · 装配" + P.workshop.drawings[j.drawing].name;
+        detail = seconds(j.duration - j.ms);
+        progress = j.ms / j.duration;
       } else if (v) {
         const hit = s.damage[job.path] || 0;
         task = "开采" + v.name + "　" + hit + " / " + v.hp;
@@ -344,7 +355,7 @@
       } else detail = s.path ? "采木前先返回井口" : "点选木材或继续向外走";
       text($("pTask"), task);
       text($("pWait"), detail);
-      btn("cancel").hidden = !job;
+      btn("cancel").hidden = !job || !!job.assembly;
       btn("cancel").disabled = frozen();
       bar($("pWorkBar"), progress);
       if (mining) renderMine(s); else renderForest(s);
@@ -359,7 +370,8 @@
       for (const node of $("pSites").children) {
         node.dataset.pos = pos;
         const a = Sim.site(s, pos);
-        const busy = s.logger?.pos === pos ? "自动" : s.manual?.pos === pos ? "作业" : "";
+        const busy = s.logger?.pos === pos ? "自动" : s.manual?.pos === pos ? "作业" :
+          global.SilidoxWorkshop.reserved(s,pos) ? "木机" : "";
         const status = busy || (!a.amount ? "需石斧" : s.sites[pos] ? Math.ceil(s.sites[pos]/1000) + "s" : "+" + a.amount);
         node.disabled = !a.ready || !!s.manual || frozen();
         node.classList.toggle("p-here", !s.path && pos === s.position);
@@ -615,6 +627,7 @@
       scene(s);
       bench(s);
       lines(s);
+      workshop.render(s, view, windowStart(s), windowSize);
       tracePanel(s);
       if (s.shutdown && !$("pRecovery").open) {
         if ($("pControl").open) $("pControl").close();

@@ -128,6 +128,7 @@
         $("Result").textContent = problem || display(values.get(body));
         $("Info").textContent = (type(body) === "number" ? "数值" : "真假") +
           " · 本次 " + meter.steps() + " 步" + (cfg.condition ? "" :
+          candidate.devices.length === 5 ? " · 全部设备共享" :
           candidate.devices.length === 4 ? " · 四台共享" : " · 仅当前设备");
         $("Notice").textContent = conflict || (problem ? problem + "，运行时将停止本次扫描，下一秒重试。" : "");
         $("Save").disabled = !!conflict;

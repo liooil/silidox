@@ -3,6 +3,8 @@
 (function productionEditor(global) {
   const R = global.SilidoxRules, C = global.SilidoxControl, S = global.SilidoxProduction;
   const P = global.SilidoxData.PRODUCTION;
+  const W = global.SilidoxWorkshop;
+  const drawings = Object.fromEntries(Object.entries(P.workshop.drawings).map(([key,v]) => [key,v.name]));
   const escape = value => String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;").replaceAll('"', "&quot;");
   const operators = { "<": "<", "<=": "≤", "==": "=", "!=": "≠", ">=": "≥", ">": ">" };
@@ -27,29 +29,43 @@
     ladder.init(null, { contexts: C.contexts, storageKey, programId: "generator" });
     const graph = global.SilidoxProductionGraph.create(escape);
     let id, spec, labels, functions, draft, selected, examples, baseline, undo, textRow, editing, invalid;
+    let unit, ref, programName;
+    const target = () => ({ unit, ref, name: programName.trim() });
+    const isBot = () => id === "woodbot";
     const active = () => draft.states.find(st => st.id === selected);
     const nameOf = key => draft.states.find(st => st.id === key).name;
     const showHint = hint => { $("pcExample").textContent = hint; };
 
-    function open(machine) {
+    function open(machine, builder, fresh = false) {
       id = machine;
+      unit = builder;
       spec = R.schema(id);
       labels = { ...spec.numbers, ...spec.flags };
-      const s = getState(), saved = s.programs[id], old = ladder.exportPrograms()[id];
+      const s = getState(), bot = W.botAt(s, unit);
+      ref = bot && !fresh ? bot.program : "";
+      const entry = W.find(s, ref);
+      const saved = isBot() ? entry?.code : s.programs[id], old = ladder.exportPrograms()[id];
+      $("pcProgram").hidden = !isBot();
+      dialog.querySelector('[data-edit="preset"]').hidden = isBot();
+      $("pcTemplates").parentElement.hidden = isBot();
+      let n = 1;
+      while (s.workshop.programs.some(p => p.name === "工序 " + n)) n++;
+      programName = entry?.name || "工序 " + n;
       examples = C.examples(id);
-      baseline = C.experiment(s, id);
+      baseline = C.experiment(s, id, null, null, target());
       functions = R.library(s.functions);
       draft = saved ? R.validate(id, saved, functions) : C.basic(id);
-      showHint(saved ? "正在编辑已保存的程序。关闭会放弃本次改动。" : examples[0].hint + " 点上方方案试跑。");
-      if (!saved && old.length) {
+      showHint(saved ? "正在编辑已保存的程序。关闭会放弃本次改动。" : isBot() ?
+        "木机按本机余电和库存作业。试跑会保留已经开始的工单。" : examples[0].hint + " 点上方方案试跑。");
+      if (!saved && old?.length) {
         try {
           draft = C.fromLadder(id, old);
           showHint("已将旧梯形图读成规则。应用后切换到新程序，保留旧档。");
         } catch { showHint("旧程序超出规则编辑器限制，已打开基础草稿。关闭可继续使用原程序。"); }
       }
-      selected = s.controllers[id].mode === "rules" ? s.controllers[id].state : draft.initial;
+      selected = saved && C.mode(s,id,unit) === "rules" ? C.current(s,id,unit).id : draft.initial;
       undo = [];
-      $("pcTitle").textContent = P.recipes[id].name + " · 状态与规则";
+      $("pcTitle").textContent = (isBot() ? W.name(unit) : P.recipes[id].name) + " · 状态与规则";
       $("pcTemplates").innerHTML = examples.map(({ name }, i) =>
         `<button data-edit="example" data-n="${i}">${name}</button>`).join("") +
         (["drill","feeder"].includes(id) && s.trace.path ? button("quiet", "测阵时暂停") : "");
@@ -74,7 +90,8 @@
       const chips = functions.map(f => {
         const permitted = f.devices.includes(id);
         const name = f.name + "(" + f.params.join(", ") + ")";
-        const scope = permitted ? "" : " · 限" + P.recipes[f.devices[0]].name;
+        const scope = permitted ? "" : f.devices.length === 4 ? " · 限营地设备" :
+          " · 限" + (P.recipes[f.devices[0]]?.name || "木机");
         return `<button data-edit="function" data-ref="${f.id}" ${permitted ? "" : "disabled"}
           title="${escape(permitted ? R.format(f.body, labels, functions) : scope)}">${escape(name + scope)}</button>`;
       });
@@ -86,9 +103,9 @@
     function showGraph(row, ref) {
       graph.open({
         id, functions, definition: functions.find(f => f.id === ref), condition: row?.when,
-        inputs: S.inputs(getState(),id), trace: !!getState().trace.path,
+        inputs: S.inputs(getState(),id,unit), trace: !!getState().trace.path,
         validate(next, body) {
-          if (!row) return S.prepareInstall(getState(), id, draft, next);
+          if (!row) return S.prepareInstall(getState(), id, draft, next, ref);
           const test = { ...draft, states: draft.states.map(state => {
             const replaceRow = item => item === row ? { ...item, when:body } : item;
             return { ...state, transitions:state.transitions.map(replaceRow), rules:state.rules.map(replaceRow) };
@@ -137,12 +154,13 @@
       const transition = kind === "transitions";
       const targets = Object.fromEntries(draft.states.filter(st => st.id !== selected).map(st => [st.id, st.name]));
       const result = transition ? "转到 " + select("to", "切换到", targets, row.to) :
-        "就 " + select("action", "执行动作", spec.actions, row.action);
+        "就 " + select("action", "执行动作", spec.actions, row.action) +
+          (row.action === "assemble" ? select("drawing", "装配图纸", drawings, row.drawing) : "");
       const text = R.format(row.when, labels, functions);
       const details = textRow === row ?
         `<div class="pc-expression">
           <input data-field="expression" aria-label="文本条件" maxlength="2048" spellcheck="false" value="${escape(text)}">
-          <small>例如　木材 &lt; 6 或 (外出中 且 电量 &lt; 返程耗电 + 20)　·　支持 + - * /、min、max 和函数调用</small>
+          <small>例如　${isBot() ? "石材 &lt; 4 且 电量 ≥ 8" : "木材 &lt; 6 或 (外出中 且 电量 &lt; 返程耗电 + 20)"}　·　支持 + - * /、min、max 和函数调用</small>
           <small>${Object.values(labels).filter(n => getState().trace.path || n !== labels.measuring).join("　")}</small>
         </div>` :
         `<div class="pc-if">当 ${condition(row.when)} ${button("and", "＋ 且")}${button("or", "＋ 或")}</div>`;
@@ -155,6 +173,7 @@
     }
 
     function render(text = null) {
+      $("pcProgramName").value = programName;
       renderLibrary();
       textRow = text;
       invalid = editing = null;
@@ -183,11 +202,12 @@
     }
     function report(after) {
       const s = getState();
-      const list = { energy: "余电", wood: "余木", burned: "烧木", timber: "采木", stone: "采石", ore: "采铁矿", iron: "出锭" };
-      list.firstBatch = { generator:"首次发电", logger:"首批木材", drill:"首批矿物", feeder:"首锭铁" }[id];
-      if (s.trace.active) list.samples = "有效读数";
+      const list = { energy: "余电", wood: "余木", burned: "烧木", timber: "采木", stone: "采石",
+        ...(isBot() ? { stoneLeft:"余石", completed:"装配" } : { ore: "采铁矿", iron: "出锭" }) };
+      list.firstBatch = { generator:"首次发电", logger:"首批木材", drill:"首批矿物", feeder:"首锭铁", woodbot:"首单完成" }[id];
+      if (!isBot() && s.trace.active) list.samples = "有效读数";
       const display = (key, v) => key !== "firstBatch" ? v : v === null ? "未产出" : v + " 秒";
-      const priority = s.trace.active ? ["samples", "iron"] :
+      const priority = isBot() ? ["completed", "timber", "stone"] : s.trace.active ? ["samples", "iron"] :
         ({ generator: ["energy","burned"], logger: ["firstBatch","timber"], drill: ["ore","stone"], feeder:["iron","wood"] })[id];
       const keys = [...new Set([...priority, ...Object.keys(list)])];
       const deltas = keys.filter(k => baseline[k] !== after[k]);
@@ -197,21 +217,24 @@
         const a = baseline[key], b = after[key];
         return `<div class="${a !== b ? "changed" : ""}"><span>${list[key]}</span><b>${display(key,a)}</b><b>${display(key,b)}</b></div>`;
       }).join("");
-      $("pcReport").innerHTML = '<div><span>指标</span><span>' + C.modeName(s.controllers[id].mode) + '</span><span>草稿</span></div>' + table;
-      const verdict = x => x.fault ? x.fault + "，该次待机" : x.shutdown ? x.elapsed + " 秒停机" : x.first && !s.trace.first ? "成功引气" : "持续供电";
+      $("pcReport").innerHTML = '<div><span>指标</span><span>' + C.modeName(C.mode(s,id,unit)) + '</span><span>草稿</span></div>' + table;
+      const verdict = x => x.fault ? x.fault + "，该次待机" : x.shutdown ? x.elapsed + " 秒停机" : isBot() ? x.status : x.first && !s.trace.first ? "成功引气" : "持续供电";
       $("pcVerdict").textContent = "当前 " + verdict(baseline) + "　草稿 " + verdict(after);
       $("pcTimeline").innerHTML = "<b>草稿状态变化</b>" + after.timeline.map(t =>
         `<div><time>${t.time}s</time>${escape(t.name)}</div>`).join("");
     }
 
     function update(error = "") {
-      const s = getState(), ctrl = s.controllers[id], inputs = S.inputs(s, id);
-      $("pcCurrent").textContent = "当前 · " + (ctrl.mode === "rules" ? C.current(s,id).name : C.modeName(ctrl.mode));
+      const s = getState(), mode = C.mode(s,id,unit), inputs = S.inputs(s, id, unit);
+      if (!error && isBot() && (!target().name || s.workshop.programs.some(p => p.id !== ref && p.name === target().name)))
+        error = "请填写不重名的程序名";
+      $("pcCurrent").textContent = "当前 · " + (mode === "rules" ? C.current(s,id,unit).name : C.modeName(mode));
       $("pcSignals").textContent = Object.entries(inputs)
         .filter(([key]) => key !== "measuring" || s.trace.path)
         .map(([key, v]) => typeof v === "boolean" ? (v ? labels[key] : "") : labels[key] + " " + Number(v.toFixed(2)))
         .filter(Boolean).join("　");
       $("pcUndo").disabled = !undo.length;
+      $("pcProgramName").disabled = !!invalid;
       $("pcStart").textContent = "从「" + nameOf(draft.initial) + "」启动";
       $("pcDiff").classList.toggle("pc-error", !!error);
       editor.querySelector(".pc-problem")?.remove();
@@ -265,22 +288,25 @@
         if (hit) matched.add(kind);
       }
       const result = R.scan(draft, draft.initial, inputs, functions);
-      const target = draft.states.find(st => st.id === result.state);
-      $("pcDecision").textContent = "按当前信号启动 → " + target.name + " · " + (result.fault || C.describe(id, target, result.hit));
-      report(C.experiment(s, id, draft, functions));
+      const nextState = draft.states.find(st => st.id === result.state);
+      $("pcDecision").textContent = "按当前信号启动 → " + nextState.name + " · " + (result.fault || C.describe(id, nextState, result.hit));
+      report(C.experiment(s, id, draft, functions, target()));
     }
 
     function remember() {
       if (undo.length >= 50) undo.shift();
-      undo.push({ draft: structuredClone(draft), functions, selected });
+      undo.push({ draft: structuredClone(draft), functions, selected, programName });
+    }
+    function restoreSnapshot() {
+      ({ draft, functions, selected, programName } = undo.pop());
     }
     function change(fn, hint) {
       remember();
       try {
         fn();
-        S.prepareInstall(getState(), id, draft, functions);
+        S.prepareInstall(getState(), id, draft, functions, ref);
       } catch (error) {
-        ({ draft, functions, selected } = undo.pop());
+        restoreSnapshot();
         hint = error.message;
       }
       showHint(hint || "草稿已更新。关闭放弃修改，应用后从启动状态运行。");
@@ -293,6 +319,12 @@
 
     // Keep the caret and partial numeric input intact during live comparisons.
     // An unfinished edit blocks application and can always be undone.
+    $("pcProgramName").addEventListener("input", ({ target: el }) => {
+      if (editing !== el) { remember(); editing = el; }
+      programName = el.value;
+      update();
+    });
+    $("pcProgramName").addEventListener("blur", () => { editing = null; });
     editor.addEventListener("input", event => {
       const el = event.target, field = el.dataset.field;
       if (el.tagName !== "INPUT" || !field || (invalid && invalid !== el)) return;
@@ -305,7 +337,7 @@
           if (!Number.isFinite(n)) throw Error("请填入比较数值");
           leaf(rowOf(el).when, el.closest("[data-path]").dataset.path).b = literal(n);
         }
-        S.prepareInstall(getState(), id, draft, functions);
+        S.prepareInstall(getState(), id, draft, functions, ref);
         invalid = null;
         el.removeAttribute("aria-invalid");
         if (field === "name") editor.querySelector('[aria-pressed="true"]').textContent =
@@ -324,7 +356,13 @@
       if (el.tagName !== "SELECT" || !field || invalid) return;
       const row = rowOf(el);
       change(() => {
-        if (field === "action" || field === "to") { row[field] = value; return; }
+        if (field === "action") {
+          row.action = value;
+          if (value === "assemble") row.drawing = "frame";
+          else delete row.drawing;
+          return;
+        }
+        if (field === "drawing" || field === "to") { row[field] = value; return; }
         const path = el.closest("[data-path]").dataset.path;
         const node = leaf(row.when, path);
         if (field === "join" || field === "operator") node.op = value;
@@ -348,13 +386,13 @@
       if (!el || el.disabled) return;
       const action = el.dataset.edit;
       if (action === "undo" && undo.length) {
-        ({ draft, functions, selected } = undo.pop());
+        restoreSnapshot();
         showHint("已撤销上一步。");
         return render();
       }
       if (invalid) return invalid.focus();
       if (action === "apply" || action === "preset") {
-        if (commit(id, action === "apply" ? draft : null, functions)) dialog.close();
+        if (commit(id, action === "apply" ? draft : null, functions, target())) dialog.close();
         return;
       }
       if (action === "state") { selected = el.dataset.state; return render(); }
@@ -403,7 +441,7 @@
           rows.splice(pos + (action === "up" ? -1 : 1), 0, row);
         }
         if (action === "and" || action === "or") {
-          row.when = { op: action === "and" ? "&&" : "||", a: row.when, b: R.parse(id, "energy >= 25") };
+          row.when = { op: action === "and" ? "&&" : "||", a: row.when, b: R.parse(id, isBot() ? "energy >= 8" : "energy >= 25") };
         }
         if (action === "remove") {
           const path = el.closest("[data-path]").dataset.path;

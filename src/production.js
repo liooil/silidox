@@ -4,6 +4,7 @@
   const { STEP_MS, PRODUCTION: P, OPENING_ORIGINS } = global.SilidoxData;
   const { tools, recipes, capacity, travel, trace } = P;
   const Rules = global.SilidoxRules;
+  const Workshop = global.SilidoxWorkshop;
   const machines = ["generator", "logger", "drill", "feeder"];
   const preferences = {
     threshold: [20, 40, 65],
@@ -33,6 +34,7 @@
       level: 0, built: {}, settings: { threshold: 40, stock: 36, priority: "mixed", reserve: 6 },
       fast: { logger: false, drill: false },
       programs: {}, functions: [],
+      workshop: Workshop.create(),
       controllers: Object.fromEntries(machines.map(id => [id, controller()])),
       sites: {}, position: 0,
       path: "", seams: [], damage: {}, manual: null, logger: null, drill: null,
@@ -161,7 +163,7 @@
   function site(s, pos, auto = false) {
     const standing = tree(pos);
     const available = standing ? tool(s).tree : tool(s).branch;
-    const ready = available && !s.sites[pos] && pos !== s.logger?.pos && pos !== s.manual?.pos;
+    const ready = available && !s.sites[pos] && pos !== s.logger?.pos && pos !== s.manual?.pos && !Workshop.reserved(s, pos);
     const bonus = Math.floor(Math.log2(1 + pos / 9));
     const amount = available ? Math.min(capacity.wood, available + bonus * (standing ? 3 : 1)) : 0;
     const duration = auto ? (standing ? 24000 : 14000) / (fast(s, "logger") ? 2 : 1)
@@ -194,7 +196,8 @@
     if (!own(recipes, id) || s.built[id]) return false;
     switch (id) {
       case "pick": return true;
-      case "stone": case "generator": return s.level >= 1;
+      case "stone": return s.level === 1 && !Workshop.toolBusy(s);
+      case "generator": return s.level >= 1;
       case "logger": case "kiln": return s.level >= 2;
       case "iron": return !!s.built.kiln;
       case "drill": case "feeder": return s.level >= 3;
@@ -230,12 +233,18 @@
   function build(s, id) {
     if (!canBuild(s, id) || !affordable(s, recipes[id].cost)) return false;
     const spec = recipes[id];
+    if (id === "stone" && Workshop.available(s)) {
+      if (!Workshop.command(s, "order", { unit: 0, action: "assemble", drawing: id })) return false;
+      note(s, spec.name + "已装配　" + spec.effect);
+      return true;
+    }
     spend(s, spec.cost);
     s.built[id] = true;
     if (spec.level) s.level = spec.level;
     if (id === "blast" && s.heat) s.heat = Math.ceil(s.heat / 2 / STEP_MS) * STEP_MS;
     if (id === "gears") s.fast.drill = s.fast.logger = true;
     note(s, spec.name + "已装配　" + spec.effect);
+    Workshop.log(s, 0, "完成装配 · " + spec.name);
     return true;
   }
 
@@ -408,13 +417,18 @@
 
   // Validate the whole change before replacing the library. A signature or
   // permission change must not silently break another device, even if paused.
-  function prepareInstall(s, id, program, defs = s.functions) {
+  function prepareInstall(s, id, program, defs = s.functions, ref = "") {
     const functions = Rules.library(defs);
     const checked = Rules.validate(id, program, functions);
     for (const other of machines) {
       if (other === id || !s.programs[other]) continue;
       try { Rules.validate(other, s.programs[other], functions); }
       catch (error) { throw Error(recipes[other].name + " · " + error.message); }
+    }
+    for (const entry of s.workshop.programs) {
+      if (id === "woodbot" && entry.id === ref) continue;
+      try { Rules.validate("woodbot", entry.code, functions); }
+      catch (error) { throw Error(entry.name + " · " + error.message); }
     }
     return { program: checked, functions };
   }
@@ -440,6 +454,7 @@
       return true;
     }
     if (["observe", "link", "inhale", "withdraw"].includes(action)) return traceCommand(s, action);
+    if (["plan","order","assign","toggleBot","supply"].includes(action)) return Workshop.command(s, action, value);
     if (s.trace.active && ["build", "move", "navigate", "wood", "mine"].includes(action)) return false;
     if (action === "build") {
       if (s.manual || !canBuild(s, value) || !affordable(s, recipes[value].cost)) return false;
@@ -452,10 +467,11 @@
     }
     if (action === "install") {
       const id = value?.id;
-      if (!machines.includes(id) || !s.built[id]) return false;
+      if (id !== "woodbot" && (!machines.includes(id) || !s.built[id])) return false;
       let next;
-      try { next = prepareInstall(s, id, value.program, value.functions); }
+      try { next = prepareInstall(s, id, value.program, value.functions, value.ref); }
       catch { return false; }
+      if (id === "woodbot") return Workshop.install(s, value, next);
       s.functions = next.functions;
       s.programs[id] = next.program;
       s.controllers[id].state = next.program.initial;
@@ -484,7 +500,7 @@
       if (s.manual || (value !== "" && !s.seams.includes(value))) return false;
       return dispatch(s, {}, 0, value);
     }
-    if (action === "cancel" && s.manual) {
+    if (action === "cancel" && s.manual && !s.manual.assembly) {
       s.manual = null;
       return true;
     }
@@ -531,7 +547,8 @@
     return { ...common, I0: requests[id] };
   }
 
-  function inputs(s, id) {
+  function inputs(s, id, unit) {
+    if (id === "woodbot") return Workshop.inputs(s, Workshop.botAt(s, unit));
     const common = signals(s, id);
     const values = {
       ...s.r, reserve: s.settings.reserve, returnCost: travelTime(s) * travel.watts / 1000,
@@ -604,7 +621,7 @@
   function load(s) {
     let watts = P.idleWatts;
     if (s.manual?.route) watts = travel.watts;
-    else if (s.manual) watts = s.manual.path ? P.miningWatts : P.harvestWatts;
+    else if (s.manual && !s.manual.assembly) watts = s.manual.path ? P.miningWatts : P.harvestWatts;
     if (s.trace.active && !interference(s).length)
       watts += (trace.pulses[s.trace.samples] || 0) * 1000 / trace.windowMs;
     if (running(s, "logger")) watts += fast(s, "logger") ? 0.75 : 0.375;
@@ -665,9 +682,10 @@
     if (s.trace.active) traceTick(s, blocked);
     if (s.manual?.route) walk(s, s.manual);
     else if (s.manual?.path) mine(s, s.manual, false);
-    else if (s.manual) harvest(s, s.manual, false);
+    else if (s.manual && !s.manual.assembly) harvest(s, s.manual, false);
     runMachine(s, "logger");
     runMachine(s, "drill");
+    Workshop.tick(s, tree);
     if (s.heat) {
       s.heat -= STEP_MS;
       if (!s.heat) {
@@ -846,6 +864,7 @@
         work.route.total = Math.max(work.route.total, time(r.total));
       }
     }
+    Workshop.restore(s, raw);
     if (s.built.kiln) {
       s.queue = count(raw.queue, 10);
       s.heat = time(raw.heat, P.furnace.duration);

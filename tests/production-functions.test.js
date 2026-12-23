@@ -2,6 +2,7 @@ const { test } = require("bun:test");
 const assert = require("node:assert/strict");
 require("../src/data.js");
 require("../src/production-rules.js");
+require("../src/production-workshop.js");
 require("../src/production.js");
 require("../src/production-control.js");
 const { SilidoxRules: R, SilidoxProduction: S, SilidoxControl: C } = globalThis;

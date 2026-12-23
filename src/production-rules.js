@@ -6,6 +6,8 @@
     logger: { harvest: "正常采木", express: "采木并优先快送" },
     drill: { mine: "按设定采掘", oreFirst: "采掘并优先铁矿" },
     feeder: { feed: "投入一炉" },
+    woodbot: { gatherWood: "采木", gatherStone: "采石", refuel: "烧木补能",
+      unloadWood: "交付木材", unloadStone: "交付石材", assemble: "装配" },
   };
   const numeric = {
     energy: "电量", wood: "木材", stone: "石材", ore: "铁矿", iron: "铁锭",
@@ -15,13 +17,20 @@
   const local = {
     logger: { stock: "木材目标" }, generator: { threshold: "补电线" },
     feeder: { heat: "炉火剩余秒数" }, drill: { depth: "开采深度" },
+    woodbot: { woodCost: "采木耗电", frame: "机架", completed: "装配次数", unit: "机号" },
   };
   const own = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
   const check = (ok, message) => { if (!ok) throw Error(message); };
   function schema(id) {
     check(own(devices, id), "未知设备");
+    const numbers = { ...numeric, ...local[id] };
+    if (id === "woodbot") {
+      delete numbers.ore;
+      delete numbers.iron;
+      delete numbers.reserve;
+    }
     return {
-      numbers: { ...numeric, ...local[id] }, flags: { ...flags },
+      numbers, flags: id === "woodbot" ? {} : { ...flags },
       actions: { ...devices[id], stop: "待机" },
     };
   }
@@ -38,7 +47,14 @@
   };
   const allDevices = Object.keys(devices);
   const signals = Object.assign({}, numeric, flags, ...Object.values(local));
-  const reserved = new Set([...Object.keys(signals), ...Object.values(signals), ...Object.keys(aliases),
+  const signalDevices = new Map(Object.keys(signals).map(name => [name, allDevices.filter(id => {
+    const spec = schema(id);
+    return own(spec.numbers, name) || own(spec.flags, name);
+  })]));
+  // Names valid in v1 saves must remain valid. A function is distinguished by
+  // parentheses, and a parameter already takes precedence over a signal.
+  const original = Object.assign({}, numeric, flags, local.logger, local.generator, local.feeder, local.drill);
+  const reserved = new Set([...Object.keys(original), ...Object.values(original), ...Object.keys(aliases),
     ...Object.keys(queries), ...Object.values(queries).map(q => q.label), "min", "max", "true", "false",
     ...Object.getOwnPropertyNames(Object.prototype), "prototype", "eval", "Function"]);
   const budget = 2048;
@@ -68,7 +84,7 @@
       }
       if (op === "signal") {
         check(typeof name === "string" && own(signals, name), "未知信号");
-        if (!own(numeric, name) && !own(flags, name)) restrict(allDevices.filter(d => own(local[d], name)));
+        restrict(signalDevices.get(name));
         return [{ op, name }, own(flags, name) ? "boolean" : "number"];
       }
       if (op === "param") {
@@ -270,8 +286,12 @@
       });
       maxTransitions = Math.max(maxTransitions, sum);
       sum = 0;
-      const actionsList = rules.map(({ when, action }) => {
+      const actionsList = rules.map(({ when, action, drawing }) => {
         check(typeof action === "string" && own(actions, action), "本设备无权执行该动作");
+        if (action === "assemble") {
+          check(typeof drawing === "string" && own(global.SilidoxData.PRODUCTION.workshop.drawings, drawing), "请选择装配图纸");
+          return { when: condition(when), action, drawing };
+        }
         return { when: condition(when), action };
       });
       maxRules = Math.max(maxRules, sum);
@@ -336,7 +356,8 @@
       const state = transition ? find(transition.to) : from;
       const hit = state.rules.findIndex(r => evaluate(r.when));
       const action = state.rules[hit]?.action || "stop";
-      return { state: state.id, hit, action, on: action !== "stop", fault: "",
+      const order = action === "assemble" ? { drawing: state.rules[hit].drawing } : {};
+      return { state: state.id, hit, action, ...order, on: action !== "stop", fault: "",
         prefer: action === "express" || action === "oreFirst", cost: cost() };
     } catch (error) {
       return { state: from.id, hit: -1, action: "stop", on: false, prefer: false,

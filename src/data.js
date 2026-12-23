@@ -135,6 +135,16 @@
     travel: { forestMs: 500, tunnelMs: 750, watts: 1.5 },
     burn: 20,
     generator: 26,
+    workshop: {
+      capacity: { wood: 24, stone: 16, energy: 24, frame: 4 },
+      fuel: 12, burnMs: 4000, woodMs: 8000, stoneMs: 12000, batch: 4,
+      travelWatts: 2, woodWorkEnergy: 4, stoneWorkEnergy: 5,
+      drawings: {
+        stone: { name: "石镐与石斧", duration: 12000 },
+        frame: { name: "榫接机架", duration: 5000, cost: { wood: 2, stone: 2, energy: 2 } },
+        bot: { name: "木机", duration: 30000, cost: { wood: 8, stone: 4, energy: 8 } },
+      },
+    },
     trace: { depth: 6, windowMs: 5000, pulses: [8, 4, 0], excess: 3, contactIron: 6 },
     furnace: { duration: 6000, cost: { ore: 3, wood: 1, energy: 5 } },
     tools: [
