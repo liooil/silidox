@@ -114,13 +114,13 @@
     return list;
   }
 
-  function addQuiet(program) {
-    const copy = R.validate(program.device, program);
+  function addQuiet(program, functions) {
+    const copy = R.validate(program.device, program, functions);
     for (const state of copy.states) {
       const when = R.parse(copy.device, "measuring");
       state.rules = [{ when, action: "stop" }, ...state.rules.filter(r => !(r.when.name === "measuring" && r.action === "stop"))];
     }
-    return R.validate(copy.device, copy);
+    return R.validate(copy.device, copy, functions);
   }
 
   function current(s, id) {
@@ -134,16 +134,18 @@
     return "规则 " + (hit + 1) + " · " + R.schema(id).actions[state.rules[hit].action];
   }
 
-  function experiment(s, id, draft) {
+  function experiment(s, id, draft, functions) {
     const copy = S.normalizeState(S.packState(s));
     copy.clock.paused = false;
     const legacy = Array.isArray(draft);
     if (legacy) S.command(copy, "mode", { id, mode: "ladder" });
-    else if (draft && !S.command(copy, "install", { id, program: draft })) throw Error("草稿无法安装");
+    else if (draft && !S.command(copy, "install", { id, program: draft, functions })) throw Error("草稿无法安装");
+    let fault = "";
     const timeline = [];
     let last;
     function record() {
       const ctrl = copy.controllers[id];
+      if (ctrl.fault && !fault) fault = ((copy.clock.elapsedMs - s.clock.elapsedMs) / 1000) + " 秒 · " + ctrl.fault;
       if (ctrl.mode !== "rules" || last === ctrl.state) return;
       last = ctrl.state;
       timeline.push({ time: (copy.clock.elapsedMs - s.clock.elapsedMs) / 1000, name: current(copy, id).name });
@@ -159,7 +161,7 @@
         firstBatch = (copy.clock.elapsedMs - s.clock.elapsedMs) / 1000;
     }
     return {
-      timeline, firstBatch, energy: +copy.r.energy.toFixed(1), wood: copy.r.wood,
+      timeline, fault, firstBatch, energy: +copy.r.energy.toFixed(1), wood: copy.r.wood,
       timber: copy.stats.wood - s.stats.wood, burned: copy.stats.burned - s.stats.burned,
       ore: copy.stats.ore - s.stats.ore, stone: copy.stats.stone - s.stats.stone,
       iron: copy.stats.iron - s.stats.iron, samples: copy.trace.samples,
@@ -184,6 +186,7 @@
   }
   function reason(s, id) {
     const ctrl = s.controllers[id];
+    if (ctrl.mode === "rules" && ctrl.fault) return ctrl.fault + " · 本次待机";
     if (ctrl.mode === "rules") return describe(id, current(s, id), ctrl.hit);
     if (ctrl.mode !== "ladder") return "";
     if (ctrl.on) return ctrl.prefer ? outputs[id][1] : "运转条件已满足";

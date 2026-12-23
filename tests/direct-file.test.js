@@ -32,6 +32,7 @@ const pages = [
       "./src/production-rules.js",
       "./src/production.js",
       "./src/production-control.js",
+      "./src/production-graph.js",
       "./src/production-editor.js",
       "./src/production-view.js",
       "./src/app.js",

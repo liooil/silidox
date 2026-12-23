@@ -104,7 +104,7 @@
 
     const controls = global.SilidoxProductionEditor.create({
       getState: () => state, storageKey: key + ".ladder",
-      commit: (id, program) => program ? act("install", { id, program }) : act("mode", { id, mode: "auto" }),
+      commit: (id, program, functions) => program ? act("install", { id, program, functions }) : act("mode", { id, mode: "auto" }),
     });
 
     function tone(from, to, duration, type = "sine") {
@@ -177,7 +177,7 @@
         }
         if (action === "reset") {
           if (!global.confirm("重开这局生产进度？设备程序、旧版存档和另一入口的存档都会保留。")) return;
-          state = { ...Sim.createState(), programs: state.programs };
+          state = { ...Sim.createState(), programs: state.programs, functions: state.functions };
           view = "forest";
           history = [];
           serial = 0;

@@ -21,7 +21,7 @@
   const fast = (s, id) => s.built.gears && s.fast[id];
   const threshold = s => s.settings.threshold;
   const baseStats = () => ({ wood: 0, burned: 0, stone: 0, ore: 0, iron: 0 });
-  const controller = () => ({ mode: "auto", resume: "auto", state: "", hit: null, outputs: 0, cost: 0, on: false, prefer: false });
+  const controller = () => ({ mode: "auto", resume: "auto", state: "", hit: null, fault: "", outputs: 0, cost: 0, on: false, prefer: false });
 
   function createState() {
     return {
@@ -32,7 +32,7 @@
       shutdown: false, restarts: 0, cooldown: 0,
       level: 0, built: {}, settings: { threshold: 40, stock: 36, priority: "mixed", reserve: 6 },
       fast: { logger: false, drill: false },
-      programs: {},
+      programs: {}, functions: [],
       controllers: Object.fromEntries(machines.map(id => [id, controller()])),
       sites: {}, position: 0,
       path: "", seams: [], damage: {}, manual: null, logger: null, drill: null,
@@ -406,6 +406,19 @@
     if (t.samples === trace.pulses.length) t.active = false;
   }
 
+  // Validate the whole change before replacing the library. A signature or
+  // permission change must not silently break another device, even if paused.
+  function prepareInstall(s, id, program, defs = s.functions) {
+    const functions = Rules.library(defs);
+    const checked = Rules.validate(id, program, functions);
+    for (const other of machines) {
+      if (other === id || !s.programs[other]) continue;
+      try { Rules.validate(other, s.programs[other], functions); }
+      catch (error) { throw Error(recipes[other].name + " · " + error.message); }
+    }
+    return { program: checked, functions };
+  }
+
   function command(s, action, value) {
     if (action === "completeOpening") {
       if (s.origin.openingViewed) return false;
@@ -440,11 +453,12 @@
     if (action === "install") {
       const id = value?.id;
       if (!machines.includes(id) || !s.built[id]) return false;
-      let program;
-      try { program = Rules.validate(id, value.program); }
+      let next;
+      try { next = prepareInstall(s, id, value.program, value.functions); }
       catch { return false; }
-      s.programs[id] = program;
-      s.controllers[id].state = program.initial;
+      s.functions = next.functions;
+      s.programs[id] = next.program;
+      s.controllers[id].state = next.program.initial;
       return command(s, "mode", { id, mode: "rules" });
     }
     if (action === "mode") {
@@ -453,6 +467,7 @@
       const ctrl = s.controllers[value.id];
       ctrl.mode = value.mode;
       ctrl.hit = null;
+      ctrl.fault = "";
       if (ctrl.mode === "rules" && !ctrl.state) ctrl.state = s.programs[value.id].initial;
       if (ctrl.mode !== "off") ctrl.resume = ctrl.mode;
       ctrl.prefer = false;
@@ -525,7 +540,18 @@
     if (id === "generator") values.threshold = s.settings.threshold;
     if (id === "logger") values.stock = s.settings.stock;
     if (id === "feeder") values.heat = s.heat / 1000;
-    if (id === "drill") values.depth = s.drill?.path.length || 0;
+    const queries = { fuel: Math.max(0, s.r.wood - s.settings.reserve), gap: capacity.energy - s.r.energy };
+    if (id === "drill") {
+      values.depth = s.drill?.path.length || 0;
+      // Compute both read-only queries from one search, only on demand.
+      let ore;
+      const best = () => ore === undefined ? (ore = bestVein(s, "ore", true)) : ore;
+      Object.defineProperties(queries, {
+        oreBatch: { get: () => best()?.ore || 0 },
+        oreSeconds: { get: () => (best()?.ms || 0) / 1000 },
+      });
+    }
+    Object.defineProperty(values, "queries", { value: queries });
     return values;
   }
 
@@ -535,8 +561,8 @@
       const ctrl = s.controllers[id];
       if (ctrl.mode === "rules") {
         if (s.clock.elapsedMs % 1000 !== 0) continue;
-        const { state, hit, on, prefer, cost } = Rules.scan(s.programs[id], ctrl.state, inputs(s, id));
-        Object.assign(ctrl, { state, hit, on, prefer, cost });
+        const { state, hit, on, prefer, cost, fault } = Rules.scan(s.programs[id], ctrl.state, inputs(s, id), s.functions);
+        Object.assign(ctrl, { state, hit, on, prefer, cost, fault });
       } else if (ctrl.mode === "ladder") {
         if (s.clock.elapsedMs % 1000 !== 0) continue;
         const result = evaluate?.(id, signals(s, id));
@@ -720,9 +746,11 @@
     for (const [id, spec] of Object.entries(recipes)) {
       if (spec.level ? s.level >= spec.level : raw.built?.[id]) s.built[id] = true;
     }
+    try { s.functions = Rules.library(raw.functions); }
+    catch { /* Invalid definitions cannot provide capabilities to installed programs. */ }
     for (const id of machines) {
       if (raw.programs?.[id]) {
-        try { s.programs[id] = Rules.validate(id, raw.programs[id]); }
+        try { s.programs[id] = Rules.validate(id, raw.programs[id], s.functions); }
         catch { /* Ignore only the damaged program, retaining production progress. */ }
       }
       if (!s.built[id]) continue;
@@ -743,6 +771,7 @@
         if (c.mode === "rules") {
           const hit = Number.isInteger(ctrl.hit) && state?.rules[ctrl.hit];
           c.hit = hit ? ctrl.hit : ctrl.hit === -1 ? -1 : null;
+          if (c.hit === -1 && typeof ctrl.fault === "string") c.fault = ctrl.fault.slice(0,64);
           c.on = !!hit && hit.action !== "stop";
           c.prefer = hit?.action === "oreFirst" || hit?.action === "express";
         }
@@ -839,7 +868,7 @@
   }
 
   global.SilidoxProduction = Object.freeze({
-    createState, packState, normalizeState, advance, command, canBuild, affordable, canSmelt,
+    createState, packState, normalizeState, advance, prepareInstall, command, canBuild, affordable, canSmelt,
     tool, vein, travelTime, site, nextSite, impactTime, remaining, bestVein, drillTarget,
     objective, interference, signals, inputs, running, load, machines, preferences, fitsBatch,
   });

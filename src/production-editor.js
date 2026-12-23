@@ -25,7 +25,8 @@
     const dialog = $("pControl"), editor = $("pcEditor");
     const ladder = global.SilidoxLadder;
     ladder.init(null, { contexts: C.contexts, storageKey, programId: "generator" });
-    let id, spec, labels, draft, selected, examples, baseline, undo, textRow, editing, invalid;
+    const graph = global.SilidoxProductionGraph.create(escape);
+    let id, spec, labels, functions, draft, selected, examples, baseline, undo, textRow, editing, invalid;
     const active = () => draft.states.find(st => st.id === selected);
     const nameOf = key => draft.states.find(st => st.id === key).name;
     const showHint = hint => { $("pcExample").textContent = hint; };
@@ -37,7 +38,8 @@
       const s = getState(), saved = s.programs[id], old = ladder.exportPrograms()[id];
       examples = C.examples(id);
       baseline = C.experiment(s, id);
-      draft = saved ? R.validate(id, saved) : C.basic(id);
+      functions = R.library(s.functions);
+      draft = saved ? R.validate(id, saved, functions) : C.basic(id);
       showHint(saved ? "正在编辑已保存的程序。关闭会放弃本次改动。" : examples[0].hint + " 点上方方案试跑。");
       if (!saved && old.length) {
         try {
@@ -57,6 +59,51 @@
       dialog.scrollTop = 0;
     }
 
+    function functionNames(current, numbersOnly = false) {
+      return Object.fromEntries(functions
+        .filter(f => f.devices.includes(id) && (!numbersOnly || f.type === "number"))
+        .map(f => [f.id, current?.ref === f.id ? R.format(current,labels,functions) :
+          f.name + "(" + f.params.join(", ") + ")"]));
+    }
+    function source(key) {
+      const f = functions.find(item => item.id === key);
+      return f ? { op: "call", ref: f.id, args: f.params.map(() => literal(0)) } : signal(key);
+    }
+    const sourceKey = node => node.op === "call" ? node.ref : node.op === "signal" ? node.name : "";
+    function renderLibrary() {
+      const chips = functions.map(f => {
+        const permitted = f.devices.includes(id);
+        const name = f.name + "(" + f.params.join(", ") + ")";
+        const scope = permitted ? "" : " · 限" + P.recipes[f.devices[0]].name;
+        return `<button data-edit="function" data-ref="${f.id}" ${permitted ? "" : "disabled"}
+          title="${escape(permitted ? R.format(f.body, labels, functions) : scope)}">${escape(name + scope)}</button>`;
+      });
+      const changed = JSON.stringify(functions) !== JSON.stringify(getState().functions);
+      $("pcLibrary").innerHTML = "<b>共享函数</b>" + chips.join("") + button("function","＋ 新建函数",functions.length >= 16) +
+        `<small>${changed ? "应用时同步更新引用它的设备。 " : ""}${functions.length ?
+          "在条件信号中选函数，点「函数图」填入参数。默认参数为 0。" : "把常用计算做成信号，供规则和状态转换调用。"}</small>`;
+    }
+    function showGraph(row, ref) {
+      graph.open({
+        id, functions, definition: functions.find(f => f.id === ref), condition: row?.when,
+        inputs: S.inputs(getState(),id), trace: !!getState().trace.path,
+        validate(next, body) {
+          if (!row) return S.prepareInstall(getState(), id, draft, next);
+          const test = { ...draft, states: draft.states.map(state => {
+            const replaceRow = item => item === row ? { ...item, when:body } : item;
+            return { ...state, transitions:state.transitions.map(replaceRow), rules:state.rules.map(replaceRow) };
+          }) };
+          R.validate(id, test, next);
+        },
+        save(next, body) {
+          change(() => {
+            functions = next;
+            if (row) row.when = body;
+          }, row ? "已更新条件，试跑使用新的调用结果。" : "已更新共享函数草稿。应用并接管后生效。");
+        },
+      });
+    }
+
     // A nested boolean expression keeps its exact grouping. Arithmetic and
     // uncommon subtrees stay editable via the row's text field.
     function condition(node, path = "") {
@@ -67,22 +114,22 @@
           condition(b, path + "b");
         return path ? `<span class="pc-group">${parts}</span>` : parts;
       }
-      const choices = { always: "始终", never: "永不", ...labels };
-      if (!getState().trace.path && !R.format(node).includes("measuring")) delete choices.measuring;
+      const choices = { always: "始终", never: "永不", ...functionNames(op === "!" || b ? a : node), ...labels };
+      if (!getState().trace.path && !R.format(node, {}, functions).includes("measuring")) delete choices.measuring;
       let key, detail = "";
       if (op === "literal") key = node.value ? "always" : "never";
-      else if (op === "signal" || (op === "!" && a.op === "signal")) {
-        key = (a || node).name;
+      else if (sourceKey(node) || (op === "!" && sourceKey(a))) {
+        key = sourceKey(a || node);
         detail = select("flag", "是否成立", { yes: "是", no: "否" }, a ? "no" : "yes");
-      } else if (Object.hasOwn(operators, op) && a.op === "signal" && ["literal","signal"].includes(b.op)) {
-        key = a.name;
+      } else if (Object.hasOwn(operators, op) && sourceKey(a) && (b.op === "literal" || sourceKey(b))) {
+        key = sourceKey(a);
         detail = select("operator", "比较方式", operators, op);
-        const compare = select("operand", "比较对象", { value: "数值", ...spec.numbers }, b.name || "value");
+        const compare = select("operand", "比较对象", { value: "数值", ...functionNames(b,true), ...spec.numbers }, sourceKey(b) || "value");
         detail += b.op === "literal" ?
           `<input type="number" step="any" aria-label="比较数值" data-field="number" value="${b.value}">${compare}` : compare;
       }
       const content = key ? select("signal", "条件信号", choices, key) + detail :
-        `<button data-edit="text" title="编辑表达式">${escape(R.format(node, labels))}</button>`;
+        `<button data-edit="text" title="编辑表达式">${escape(R.format(node, labels, functions))}</button>`;
       return `<span class="pc-atom" data-path="${path}">${content}${path ? button("remove", "×", false, "删除条件") : ""}</span>`;
     }
 
@@ -91,22 +138,24 @@
       const targets = Object.fromEntries(draft.states.filter(st => st.id !== selected).map(st => [st.id, st.name]));
       const result = transition ? "转到 " + select("to", "切换到", targets, row.to) :
         "就 " + select("action", "执行动作", spec.actions, row.action);
-      const text = R.format(row.when, labels);
+      const text = R.format(row.when, labels, functions);
       const details = textRow === row ?
         `<div class="pc-expression">
-          <input data-field="expression" aria-label="文本条件" maxlength="1024" spellcheck="false" value="${escape(text)}">
-          <small>例如　木材 &lt; 6 或 (外出中 且 电量 &lt; 返程耗电 + 20)　·　支持 + - * 和括号</small>
+          <input data-field="expression" aria-label="文本条件" maxlength="2048" spellcheck="false" value="${escape(text)}">
+          <small>例如　木材 &lt; 6 或 (外出中 且 电量 &lt; 返程耗电 + 20)　·　支持 + - * /、min、max 和函数调用</small>
           <small>${Object.values(labels).filter(n => getState().trace.path || n !== labels.measuring).join("　")}</small>
         </div>` :
         `<div class="pc-if">当 ${condition(row.when)} ${button("and", "＋ 且")}${button("or", "＋ 或")}</div>`;
       return `<section data-kind="${kind}" data-i="${i}" class="pc-row">
         <div class="pc-rowhead"><b>${transition ? "转换" : "规则"} ${i+1}</b><span class="pc-match"></span>
+          ${button("graph", "函数图")}
           ${button("text", textRow === row ? "返回规则" : "文本")}
           ${button("up", "↑", !i, "提高优先级") + button("down", "↓", i === count - 1, "降低优先级") + button("delete", "删除")}
-        </div>${details}<div class="pc-then">↳ ${result}</div></section>`;
+        </div>${details}<div class="pc-then">↳ ${result}</div><div class="pc-calls"></div></section>`;
     }
 
     function render(text = null) {
+      renderLibrary();
       textRow = text;
       invalid = editing = null;
       const state = active();
@@ -149,7 +198,7 @@
         return `<div class="${a !== b ? "changed" : ""}"><span>${list[key]}</span><b>${display(key,a)}</b><b>${display(key,b)}</b></div>`;
       }).join("");
       $("pcReport").innerHTML = '<div><span>指标</span><span>' + C.modeName(s.controllers[id].mode) + '</span><span>草稿</span></div>' + table;
-      const verdict = x => x.shutdown ? x.elapsed + " 秒停机" : x.first && !s.trace.first ? "成功引气" : "持续供电";
+      const verdict = x => x.fault ? x.fault + "，该次待机" : x.shutdown ? x.elapsed + " 秒停机" : x.first && !s.trace.first ? "成功引气" : "持续供电";
       $("pcVerdict").textContent = "当前 " + verdict(baseline) + "　草稿 " + verdict(after);
       $("pcTimeline").innerHTML = "<b>草稿状态变化</b>" + after.timeline.map(t =>
         `<div><time>${t.time}s</time>${escape(t.name)}</div>`).join("");
@@ -179,38 +228,59 @@
         for (const el of editor.querySelectorAll(".pc-row")) {
           el.classList.remove("connected");
           el.querySelector(".pc-match").textContent = "";
+          el.querySelector(".pc-calls").textContent = "";
         }
         for (const key of ["pcTimeline","pcVerdict","pcDecision"]) $(key).textContent = "";
         return;
       }
-      const { evaluate } = R.evaluator(inputs);
       const matched = new Set();
       for (const el of editor.querySelectorAll(".pc-row")) {
         const { kind, i } = el.dataset;
-        const pass = evaluate(active()[kind][i].when);
+        const calls = [], seen = new Set();
+        const { evaluate } = R.evaluator(inputs, functions, (node, value) => {
+          if (node.op === "call" && calls.length < 6) {
+            seen.add(node);
+            const result = typeof value === "boolean" ? (value ? "真" : "假") : Number(value.toFixed(3));
+            calls.push(R.format(node, labels, functions) + " = " + result);
+          }
+        });
+        let pass = false;
+        try { pass = evaluate(active()[kind][i].when); }
+        catch (error) { calls.push(error.message); }
+        function skippedCalls(node) {
+          if (!node || calls.length >= 6) return;
+          if (node.op === "call") {
+            if (!seen.has(node)) calls.push(R.format(node, labels, functions) + " · 短路未执行");
+            return;
+          }
+          skippedCalls(node.a);
+          skippedCalls(node.b);
+        }
+        skippedCalls(active()[kind][i].when);
+        el.querySelector(".pc-calls").textContent = calls.join("　");
         const skipped = kind === "rules" && matched.has("transitions");
         const hit = pass && !skipped && !matched.has(kind);
         el.querySelector(".pc-match").textContent = skipped ? "先切换，跳过此行" : !pass ? "不满足" : hit ? "首条满足" : "优先级靠后";
         el.classList.toggle("connected", hit);
         if (hit) matched.add(kind);
       }
-      const result = R.scan(draft, draft.initial, inputs);
+      const result = R.scan(draft, draft.initial, inputs, functions);
       const target = draft.states.find(st => st.id === result.state);
-      $("pcDecision").textContent = "按当前信号启动 → " + target.name + " · " + C.describe(id, target, result.hit);
-      report(C.experiment(s, id, draft));
+      $("pcDecision").textContent = "按当前信号启动 → " + target.name + " · " + (result.fault || C.describe(id, target, result.hit));
+      report(C.experiment(s, id, draft, functions));
     }
 
     function remember() {
       if (undo.length >= 50) undo.shift();
-      undo.push({ draft: structuredClone(draft), selected });
+      undo.push({ draft: structuredClone(draft), functions, selected });
     }
     function change(fn, hint) {
       remember();
       try {
         fn();
-        R.validate(id, draft);
+        S.prepareInstall(getState(), id, draft, functions);
       } catch (error) {
-        ({ draft, selected } = undo.pop());
+        ({ draft, functions, selected } = undo.pop());
         hint = error.message;
       }
       showHint(hint || "草稿已更新。关闭放弃修改，应用后从启动状态运行。");
@@ -229,13 +299,13 @@
       if (editing !== el) { remember(); editing = el; }
       try {
         if (field === "name") active().name = el.value;
-        else if (field === "expression") rowOf(el).when = R.parse(id, el.value);
+        else if (field === "expression") rowOf(el).when = R.parse(id, el.value, functions);
         else {
           const n = el.valueAsNumber;
           if (!Number.isFinite(n)) throw Error("请填入比较数值");
           leaf(rowOf(el).when, el.closest("[data-path]").dataset.path).b = literal(n);
         }
-        R.validate(id, draft);
+        S.prepareInstall(getState(), id, draft, functions);
         invalid = null;
         el.removeAttribute("aria-invalid");
         if (field === "name") editor.querySelector('[aria-pressed="true"]').textContent =
@@ -258,7 +328,7 @@
         const path = el.closest("[data-path]").dataset.path;
         const node = leaf(row.when, path);
         if (field === "join" || field === "operator") node.op = value;
-        if (field === "operand") node.b = value === "value" ? literal(0) : signal(value);
+        if (field === "operand") node.b = value === "value" ? literal(0) : source(value);
         if (field === "flag") {
           const flag = node.a || node;
           replace(row, path, value === "yes" ? flag : { op: "!", a: flag });
@@ -266,8 +336,8 @@
         if (field === "signal") {
           let next;
           if (value === "always" || value === "never") next = literal(value === "always");
-          else if (Object.hasOwn(spec.flags, value)) next = signal(value);
-          else next = { op: node.b ? node.op : ">=", a: signal(value), b: node.b || literal(1) };
+          else if (Object.hasOwn(spec.flags, value) || functions.some(f => f.id === value && f.type === "boolean")) next = source(value);
+          else next = { op: node.b ? node.op : ">=", a: source(value), b: node.b || literal(1) };
           replace(row, path, next);
         }
       });
@@ -278,17 +348,18 @@
       if (!el || el.disabled) return;
       const action = el.dataset.edit;
       if (action === "undo" && undo.length) {
-        ({ draft, selected } = undo.pop());
+        ({ draft, functions, selected } = undo.pop());
         showHint("已撤销上一步。");
         return render();
       }
       if (invalid) return invalid.focus();
       if (action === "apply" || action === "preset") {
-        if (commit(id, action === "apply" ? draft : null)) dialog.close();
+        if (commit(id, action === "apply" ? draft : null, functions)) dialog.close();
         return;
       }
       if (action === "state") { selected = el.dataset.state; return render(); }
       const row = rowOf(el), state = active();
+      if (action === "function" || action === "graph") return showGraph(row, el.dataset.ref);
       if (action === "text") {
         render(textRow === row ? null : row);
         editor.querySelector('[data-field="expression"]')?.focus();
@@ -301,7 +372,7 @@
           selected = draft.initial;
         }, example?.hint || "已恢复设备的基础需求条件。");
       }
-      if (action === "quiet") return change(() => { draft = C.addQuiet(draft); },
+      if (action === "quiet") return change(() => { draft = C.addQuiet(draft, functions); },
         "已在每个状态的首行加入测阵待机。测量结束后自动恢复。");
       change(() => {
         if (action === "new") {

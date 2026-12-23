@@ -129,6 +129,30 @@
         <a id="pSwitch" href="./forest.html">打开独立试玩</a>
         <button data-do="reset">重新开始本局</button>
       </dialog>
+      <dialog id="pfDialog" aria-labelledby="pfTitle">
+        <header><h2 id="pfTitle"></h2><div id="pfTemplates"></div><button id="pfCancel">取消</button></header>
+        <div id="pfSignature">
+          <label>函数名 <input id="pfName" maxlength="16" autocomplete="off"></label>
+          <label>数值参数 <input id="pfParams" placeholder="可选，用逗号分隔" maxlength="70" autocomplete="off"></label>
+        </div>
+        <label class="pf-source">表达式 <input id="pfCode" spellcheck="false" autocomplete="off" maxlength="2048"></label>
+        <div class="pf-layout">
+          <div class="pf-work">
+            <div class="pf-summary"><span>当前结果</span><strong id="pfResult"></strong><span id="pfInfo"></span></div>
+            <div id="pfCanvas"><div id="pfTree"></div></div>
+            <div class="pf-try"><span>试算参数</span><div id="pfSamples"></div></div>
+          </div>
+          <fieldset id="pfTools">
+            <label>选中节点<select id="pfKind"></select></label>
+            <input type="number" step="any" id="pfNumber" aria-label="节点数值">
+            <small id="pfHelp"></small>
+            <b>在外层添加运算</b><div id="pfWrap"></div>
+            <button id="pfUnwrap">用此节点替换上层</button>
+          </fieldset>
+        </div>
+        <div id="pfNotice" role="status"></div>
+        <footer><button id="pfRemove">删除函数</button><small id="pfScope"></small><button id="pfSave" class="p-main">写入草稿</button></footer>
+      </dialog>
       <dialog id="pControl" aria-labelledby="pcTitle">
         <div class="p-heading"><h2 id="pcTitle"></h2><span>编辑中 · 游戏已暂停</span><button data-do="close">关闭</button></div>
         <div class="pc-body">
@@ -136,6 +160,7 @@
             <div class="pc-tools"><b>试用</b><div id="pcTemplates"></div><button data-edit="basic">基础规则</button></div>
             <div id="pcExample"></div>
             <div id="pcDiff" aria-live="polite"></div>
+            <div id="pcLibrary" class="pc-tools"></div>
             <div id="pcEditor"></div>
             <div class="pc-help">每秒先按顺序检查转换，最多切换一次。再执行所在状态中首条满足的规则。没有命中就待机。</div>
           </div>
@@ -712,6 +737,7 @@
     <script src="./src/production-rules.js"></script>
     <script src="./src/production.js"></script>
     <script src="./src/production-control.js"></script>
+    <script src="./src/production-graph.js"></script>
     <script src="./src/production-editor.js"></script>
     <script src="./src/production-view.js"></script>
     <script src="./src/app.js"></script>
